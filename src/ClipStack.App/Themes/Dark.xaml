@@ -10,7 +10,9 @@
     <SolidColorBrush x:Key="DividerBrush" Color="#1FFFFFFF" />
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F2F2F5" />
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A9A9B3" />
-    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#7C7C87" />
+    <!-- 5.20:1 on Surface; the old #7C7C87 was 3.98:1 and too dim for 11px hints. -->
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#90909B" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#FBBF24" />
     <SolidColorBrush x:Key="AccentBrush" Color="#4CC2FF" />
     <SolidColorBrush x:Key="SelectionBrush" Color="#334CC2FF" />
     <SolidColorBrush x:Key="SelectionEdgeBrush" Color="#664CC2FF" />

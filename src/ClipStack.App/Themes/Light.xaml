@@ -6,11 +6,13 @@
     <SolidColorBrush x:Key="SurfaceBrush" Color="#F7F7F9" />
     <SolidColorBrush x:Key="PanelSurfaceBrush" Color="#D9FFFFFF" />
     <SolidColorBrush x:Key="CardBrush" Color="#B3FFFFFF" />
-    <SolidColorBrush x:Key="EdgeBrush" Color="#24808080" />
-    <SolidColorBrush x:Key="DividerBrush" Color="#1F808080" />
+    <SolidColorBrush x:Key="EdgeBrush" Color="#33808080" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#26808080" />
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1B1B1F" />
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#6E6E76" />
-    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#9A9AA2" />
+    <!-- 4.59:1 on Surface; the old #9A9AA2 was 2.61:1 and unreadable for 11px hints. -->
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#707078" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#B45309" />
     <SolidColorBrush x:Key="AccentBrush" Color="#0067C0" />
     <SolidColorBrush x:Key="SelectionBrush" Color="#E6EFFA" />
     <SolidColorBrush x:Key="SelectionEdgeBrush" Color="#400067C0" />

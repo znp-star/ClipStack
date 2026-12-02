@@ -28,6 +28,12 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         ThemeManager.Attach(this);
 
+        // A 640 DIP dialog does not fit a 768p laptop at 125%; cap it to the work area and let
+        // the ScrollViewer handle the rest.
+        var maxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 32);
+        MaxHeight = maxHeight;
+        Height = Math.Min(Height, maxHeight);
+
         RetentionBox.Text = current.RetentionDays.ToString();
         SensitiveBox.Text = current.SensitiveTtlMinutes.ToString();
         AutostartCheck.IsChecked = current.Autostart;
@@ -76,9 +82,17 @@ public partial class SettingsWindow : Window
     {
         MessageText.Visibility = Visibility.Collapsed;
 
-        if (!TryReadNumber(RetentionBox, MinRetentionDays, MaxRetentionDays, RetentionError, out var days)
-            || !TryReadNumber(SensitiveBox, MinSensitiveMinutes, MaxSensitiveMinutes, SensitiveError, out var minutes))
+        if (!TryReadNumber(RetentionBox, MinRetentionDays, MaxRetentionDays, RetentionError, out var days))
         {
+            RetentionBox.Focus();
+            RetentionBox.SelectAll();
+            return;
+        }
+
+        if (!TryReadNumber(SensitiveBox, MinSensitiveMinutes, MaxSensitiveMinutes, SensitiveError, out var minutes))
+        {
+            SensitiveBox.Focus();
+            SensitiveBox.SelectAll();
             return;
         }
 
@@ -93,7 +107,7 @@ public partial class SettingsWindow : Window
 
         if (!valid)
         {
-            ShowMessage("快捷键有冲突或不合格，请先修正标红的那几行。");
+            ShowMessage("快捷键有冲突或不合格，请先修正标红的那几行。", warning: true);
             return;
         }
 
@@ -107,7 +121,7 @@ public partial class SettingsWindow : Window
             if (failure is not null)
             {
                 _rows.First(row => row.Action == HotkeyAction.ShowPanel).Error = failure;
-                ShowMessage("全局快捷键没能注册，换一个再试。");
+                ShowMessage("全局快捷键没能注册，换一个再试。", warning: true);
                 return;
             }
         }
@@ -161,6 +175,12 @@ public partial class SettingsWindow : Window
         var row = _rows.FirstOrDefault(r => r.IsRecording);
         if (row is null)
         {
+            if (e.Key == Key.Escape)
+            {
+                DialogResult = false;
+                e.Handled = true;
+            }
+
             return;
         }
 
@@ -227,9 +247,11 @@ public partial class SettingsWindow : Window
         return false;
     }
 
-    private void ShowMessage(string text)
+    private void ShowMessage(string text, bool warning = false)
     {
         MessageText.Text = text;
+        MessageText.SetResourceReference(
+            TextBlock.ForegroundProperty, warning ? "WarningBrush" : "TextSecondaryBrush");
         MessageText.Visibility = Visibility.Visible;
     }
 }

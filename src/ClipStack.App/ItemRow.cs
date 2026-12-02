@@ -31,11 +31,24 @@ public sealed class ItemRow
 
     private static readonly PreviewCache Previews = new(PreviewCacheSize);
 
+    // Captions are cheap strings, but decoding a 4K PNG header for every search keystroke is not.
+    // The cache lives for one panel session, like the previews.
+    private static readonly Dictionary<string, string> ImageCaptions = new(StringComparer.Ordinal);
+
     public ItemRow(ClipItem item)
     {
         Item = item;
         Thumbnail = ResolveThumbnail(item);
-        (Preview, IsPreviewTrimmed) = BuildPreview(item);
+
+        if (item.Type == ClipType.Image)
+        {
+            Preview = ImageCaption(item);
+            IsPreviewTrimmed = false;
+        }
+        else
+        {
+            (Preview, IsPreviewTrimmed) = BuildPreview(item);
+        }
     }
 
     public ClipItem Item { get; }
@@ -52,12 +65,18 @@ public sealed class ItemRow
 
     public bool IsPinned => Item.Pinned;
 
+    /// <summary>Image rows get a size caption, so the row is not just an unlabelled thumbnail.</summary>
+    public bool IsImage => Item.Type == ClipType.Image;
+
     /// <summary>In-memory entry that never reached the database; the row wears a badge for it.</summary>
     public bool IsSensitive => Item.IsSensitive;
 
-    /// <summary>Image rows are the thumbnail alone; "图片" as text would say nothing.</summary>
-    public Visibility PreviewVisibility =>
-        Item.Type == ClipType.Image ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>What a screen reader announces instead of the visual template.</summary>
+    public string AccessibleName =>
+        IsSensitive ? $"{Preview}，未保存" : Preview;
+
+    /// <summary>All row kinds now carry a line of text; image rows show their size.</summary>
+    public Visibility PreviewVisibility => Visibility.Visible;
 
     /// <summary>"未保存" chip: the row has no database record behind it, so say so.</summary>
     public Visibility SensitiveBadgeVisibility =>
@@ -76,8 +95,12 @@ public sealed class ItemRow
     /// </summary>
     public ImageSource? PreviewImage => Previews.Get(CacheKey, DecodePreview);
 
-    /// <summary>Drops every decoded preview; the panel calls this when it hides.</summary>
-    public static void ClearPreviewCache() => Previews.Clear();
+    /// <summary>Drops every decoded preview and image caption; the panel calls this when it hides.</summary>
+    public static void ClearPreviewCache()
+    {
+        Previews.Clear();
+        ImageCaptions.Clear();
+    }
 
     private string CacheKey =>
         string.IsNullOrEmpty(Item.ContentHash) ? $"#{Item.Id}" : Item.ContentHash;
@@ -229,6 +252,55 @@ public sealed class ItemRow
         {
             bitmap.DecodePixelHeight = PreviewLongSide;
         }
+    }
+
+    /// <summary>
+    /// A screenshot row is a thumbnail plus a size caption; the size is what tells two white
+    /// screenshots apart without hovering for the large preview.
+    /// </summary>
+    private static string ImageCaption(ClipItem item)
+    {
+        var key = string.IsNullOrEmpty(item.ContentHash) ? $"#{item.Id}" : item.ContentHash;
+        if (ImageCaptions.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var caption = "图片";
+        try
+        {
+            var (width, height) = ReadStoredImageSize(item);
+            if (width > 0 && height > 0)
+            {
+                caption = $"图片 · {width}×{height}";
+            }
+        }
+        catch (Exception ex)
+        {
+            // A broken or locked image still gets a usable row; only the size is missing.
+            Log.Warn($"Image size could not be read: {ex.Message}");
+        }
+
+        ImageCaptions[key] = caption;
+        return caption;
+    }
+
+    private static (int Width, int Height) ReadStoredImageSize(ClipItem item)
+    {
+        if (item.ImageBytes is { Length: > 0 } bytes)
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            return ReadPixelSize(stream);
+        }
+
+        var path = ResolveThumbnailPath(item);
+        if (path is null)
+        {
+            return (0, 0);
+        }
+
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return ReadPixelSize(file);
     }
 
     private static (string Text, bool Trimmed) BuildPreview(ClipItem item)

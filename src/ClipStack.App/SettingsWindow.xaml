@@ -68,6 +68,14 @@
                                 <Setter TargetName="BoxBorder" Property="Background"
                                         Value="{DynamicResource HoverBrush}" />
                             </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BoxBorder" Property="Background"
+                                        Value="{DynamicResource SelectionBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="BoxBorder" Property="BorderBrush"
+                                        Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
                             <DataTrigger Binding="{Binding IsRecording}" Value="True">
                                 <Setter TargetName="BoxBorder" Property="BorderBrush"
                                         Value="{DynamicResource AccentBrush}" />
@@ -99,7 +107,7 @@
                                Margin="0,2,0,0"
                                FontSize="11"
                                TextWrapping="Wrap"
-                               Foreground="{DynamicResource AccentBrush}">
+                               Foreground="{DynamicResource WarningBrush}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -145,10 +153,14 @@
                         <TextBlock x:Name="RetentionError"
                                    FontSize="11"
                                    TextWrapping="Wrap"
-                                   Foreground="{DynamicResource AccentBrush}"
+                                   Foreground="{DynamicResource WarningBrush}"
+                                   AutomationProperties.LiveSetting="Polite"
                                    Visibility="Collapsed" />
                     </StackPanel>
-                    <TextBox x:Name="RetentionBox" Grid.Column="1" Style="{StaticResource NumberBox}" />
+                    <TextBox x:Name="RetentionBox"
+                             Grid.Column="1"
+                             Style="{StaticResource NumberBox}"
+                             AutomationProperties.Name="保留天数" />
                 </Grid>
 
                 <TextBlock Text="敏感内容" Style="{StaticResource SectionHeader}" />
@@ -164,10 +176,14 @@
                         <TextBlock x:Name="SensitiveError"
                                    FontSize="11"
                                    TextWrapping="Wrap"
-                                   Foreground="{DynamicResource AccentBrush}"
+                                   Foreground="{DynamicResource WarningBrush}"
+                                   AutomationProperties.LiveSetting="Polite"
                                    Visibility="Collapsed" />
                     </StackPanel>
-                    <TextBox x:Name="SensitiveBox" Grid.Column="1" Style="{StaticResource NumberBox}" />
+                    <TextBox x:Name="SensitiveBox"
+                             Grid.Column="1"
+                             Style="{StaticResource NumberBox}"
+                             AutomationProperties.Name="内存保留分钟" />
                 </Grid>
 
                 <TextBlock Text="启动" Style="{StaticResource SectionHeader}" />
@@ -216,16 +232,26 @@
                    Margin="2,10,0,0"
                    FontSize="11"
                    TextWrapping="Wrap"
-                   Foreground="{DynamicResource AccentBrush}"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   AutomationProperties.LiveSetting="Polite"
                    Visibility="Collapsed" />
 
         <StackPanel Grid.Row="2"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
-            <Button Content="恢复默认" Style="{StaticResource DialogButton}" Click="ResetHotkeys_Click" />
-            <Button Content="取消" Style="{StaticResource DialogButton}" Click="Cancel_Click" />
-            <Button Content="保存" Style="{StaticResource PrimaryDialogButton}" Click="Save_Click" />
+            <Button Content="快捷键恢复默认"
+                    Style="{StaticResource DialogButton}"
+                    ToolTip="只恢复 9 个快捷键，其他设置不变"
+                    Click="ResetHotkeys_Click" />
+            <Button Content="取消"
+                    Style="{StaticResource DialogButton}"
+                    IsCancel="True"
+                    Click="Cancel_Click" />
+            <Button Content="保存"
+                    Style="{StaticResource PrimaryDialogButton}"
+                    IsDefault="True"
+                    Click="Save_Click" />
         </StackPanel>
     </Grid>
 </Window>

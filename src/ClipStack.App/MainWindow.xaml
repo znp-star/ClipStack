@@ -15,7 +15,8 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
         FontSize="14"
         UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        KeyboardNavigation.TabNavigation="Cycle">
 
     <Window.Resources>
         <!-- Filter bar chip: a radio button rendered as a pill so the whole bar reads as one control. -->
@@ -24,6 +25,10 @@
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Margin" Value="0,0,6,0" />
+            <!-- The panel keeps the search box focused; Ctrl+Tab is the keyboard path through
+                 filters, so a click must not take the caret away either. -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
@@ -46,6 +51,44 @@
                                 <Setter TargetName="ChipBorder" Property="BorderBrush"
                                         Value="{DynamicResource SelectionEdgeBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Small X inside the search field. Only shown when there is something to clear. -->
+        <Style x:Key="SearchClearButton" TargetType="Button">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="0,0,5,0" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="ToolTip" Value="清空搜索 (Esc)" />
+            <Setter Property="AutomationProperties.Name" Value="清空搜索" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ClearBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="12">
+                            <TextBlock Text="&#xE711;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="10"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ClearBorder" Property="Background"
+                                        Value="{DynamicResource HoverBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -87,35 +130,72 @@
             <Border Grid.Row="0"
                     Height="38"
                     Background="{DynamicResource CardBrush}"
-                    BorderBrush="{DynamicResource EdgeBrush}"
                     BorderThickness="1"
                     CornerRadius="6"
                     Margin="0,0,0,10">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{DynamicResource EdgeBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=SearchBox}" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <TextBox x:Name="SearchBox"
                              Background="Transparent"
                              BorderThickness="0"
-                             Padding="11,0"
+                             Padding="32,0,32,0"
                              VerticalContentAlignment="Center"
                              Foreground="{DynamicResource TextPrimaryBrush}"
                              CaretBrush="{DynamicResource TextPrimaryBrush}"
+                             AutomationProperties.Name="搜索历史"
                              TextChanged="SearchBox_TextChanged" />
-                    <TextBlock Text="搜索历史…"
-                               Margin="12,0"
+
+                    <!-- The magnifier stays put while the field is focused, so the caret starts after it. -->
+                    <TextBlock Text="&#xE721;"
+                               Margin="11,0,0,0"
+                               HorizontalAlignment="Left"
                                VerticalAlignment="Center"
                                IsHitTestVisible="False"
-                               Foreground="{DynamicResource TextTertiaryBrush}">
+                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                    <TextBlock Text="搜索历史…"
+                               Margin="32,0,34,0"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"
+                               Foreground="{DynamicResource TextSecondaryBrush}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Text, ElementName=SearchBox}" Value="" />
+                                            <Condition Binding="{Binding IsKeyboardFocused, ElementName=SearchBox}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
+                                    </MultiDataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
+
+                    <Button x:Name="ClearSearchButton" Click="ClearSearchButton_Click">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SearchClearButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                 </Grid>
             </Border>
 
@@ -239,6 +319,9 @@
                 <ListBox x:Name="ItemList"
                          Background="Transparent"
                          BorderThickness="0"
+                         AutomationProperties.Name="剪贴板历史"
+                         IsTabStop="False"
+                         KeyboardNavigation.TabNavigation="None"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          VirtualizingPanel.IsVirtualizing="True"
@@ -251,6 +334,7 @@
                         <Style TargetType="ListBoxItem">
                             <Setter Property="Padding" Value="0" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
                             <!-- The row shows selection itself; a dotted focus rectangle would be noise
                                  (focus stays in the search box anyway). -->
                             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -306,7 +390,7 @@
 
                     <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type local:ItemRow}">
-                            <Grid>
+                            <Grid AutomationProperties.Name="{Binding AccessibleName}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -345,12 +429,24 @@
                                            Text="{Binding Preview}"
                                            Visibility="{Binding PreviewVisibility}"
                                            VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextWrapping="Wrap"
                                            TextTrimming="CharacterEllipsis"
                                            LineHeight="21"
                                            LineStackingStrategy="BlockLineHeight"
-                                           MaxHeight="42" />
+                                           MaxHeight="42">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                            <Style.Triggers>
+                                                <!-- Image rows carry a size caption, not content; make it secondary. -->
+                                                <DataTrigger Binding="{Binding IsImage}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                    <Setter Property="FontSize" Value="12.5" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
 
                                 <!-- Trailing chips: the "未保存" badge marks in-memory rows, the pin
                                      control toggles pinning. Clicking either never pastes. -->
@@ -412,6 +508,9 @@
                                                                 <DataTrigger Binding="{Binding IsPinned}" Value="True">
                                                                     <Setter TargetName="PinGlyph" Property="Foreground"
                                                                             Value="{DynamicResource AccentBrush}" />
+                                                                    <!-- A tinted disc as well as the accent colour: pinned is not colour-only. -->
+                                                                    <Setter TargetName="PinHover" Property="Background"
+                                                                            Value="{DynamicResource PinnedRowBrush}" />
                                                                 </DataTrigger>
                                                             </ControlTemplate.Triggers>
                                                         </ControlTemplate>
@@ -459,6 +558,7 @@
                        FontSize="11"
                        TextWrapping="Wrap"
                        Foreground="{DynamicResource TextSecondaryBrush}"
+                       AutomationProperties.LiveSetting="Polite"
                        Visibility="Collapsed" />
 
             <!-- Hints: one key cap per binding, generated from the active hotkey table so the

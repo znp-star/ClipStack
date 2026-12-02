@@ -34,6 +34,7 @@
                  Foreground="{DynamicResource TextPrimaryBrush}"
                  CaretBrush="{DynamicResource TextPrimaryBrush}"
                  SelectionBrush="{DynamicResource SelectionEdgeBrush}"
+                 AutomationProperties.Name="内容"
                  PreviewKeyDown="Editor_PreviewKeyDown" />
 
         <TextBlock x:Name="ErrorText"
@@ -48,8 +49,13 @@
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,10,0,0">
-            <Button Content="取消" Style="{StaticResource DialogButton}" Click="Cancel_Click" />
-            <Button Content="保存" Style="{StaticResource PrimaryDialogButton}" Click="Save_Click" />
+            <Button Content="取消"
+                    Style="{StaticResource DialogButton}"
+                    IsCancel="True"
+                    Click="Cancel_Click" />
+            <Button Content="保存"
+                    Style="{StaticResource PrimaryDialogButton}"
+                    Click="Save_Click" />
         </StackPanel>
     </Grid>
 </Window>

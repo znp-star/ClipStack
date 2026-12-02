@@ -178,7 +178,7 @@ public partial class MainWindow : Window
             new HotkeyHint(Key(HotkeyAction.Edit), "编辑"),
             new HotkeyHint(Key(HotkeyAction.Delete), "删除"),
             new HotkeyHint(Key(HotkeyAction.CycleFilter), "换过滤"),
-            new HotkeyHint("Esc", "关闭"),
+            new HotkeyHint("Esc", "清空/关闭"),
         };
     }
 
@@ -301,9 +301,11 @@ public partial class MainWindow : Window
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
     }
 
-    public void SetStatus(string message)
+    public void SetStatus(string message, bool warning = false)
     {
         StatusText.Text = message;
+        StatusText.SetResourceReference(
+            TextBlock.ForegroundProperty, warning ? "WarningBrush" : "TextPrimaryBrush");
         StatusText.Visibility = Visibility.Visible;
     }
 
@@ -544,7 +546,7 @@ public partial class MainWindow : Window
             var stored = _store.GetById(item.Id);
             if (stored is null)
             {
-                SetStatus("这条记录已经不存在了");
+                SetStatus("这条记录已经不存在了", warning: true);
                 RefreshItems();
                 return;
             }
@@ -570,9 +572,11 @@ public partial class MainWindow : Window
         if (result.Outcome != PasteOutcome.Sent)
         {
             Log.Warn($"Paste not delivered: {result.Reason}");
-            // Nothing was typed into the target, so bring the panel back with the reason.
+            // Nothing was typed into the target, so bring the panel back with the reason, and keep
+            // the failed entry selected so retrying does not require finding it again.
             ShowPanel(_target, captureFocus: false);
-            SetStatus(result.Reason ?? "内容已复制到剪贴板");
+            SelectItemById(item.Id);
+            SetStatus(result.Reason ?? "内容已复制到剪贴板", warning: true);
         }
 
         _suppressDeactivate = false;
@@ -604,7 +608,7 @@ public partial class MainWindow : Window
 
         if (row.Item.IsSensitive)
         {
-            SetStatus("敏感内容只留在内存里，不能置顶");
+            SetStatus("敏感内容只留在内存里，不能置顶", warning: true);
             return;
         }
 
@@ -674,6 +678,9 @@ public partial class MainWindow : Window
         PinnedCountText.Text = _pinnedCount.ToString(CultureInfo.CurrentCulture);
         PinnedCountBadge.Visibility = _pinnedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        // With nothing pinned the toggle only folds an empty section; keep the filter bar quiet.
+        PinnedToggle.Visibility = _pinnedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
         // Both states share the same tinted capsule and accent digit; only the outline changes, so
         // the badge never shifts size or weight. While the rows are on screen it is flat; once they
         // are stowed away the accent ring says "there is something folded in here". The border is
@@ -723,6 +730,20 @@ public partial class MainWindow : Window
         ItemList.ScrollIntoView(ItemList.SelectedItem);
     }
 
+    /// <summary>Selects a row by id after a failure re-show, without disturbing the list order.</summary>
+    private void SelectItemById(long id)
+    {
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            if (_rows[i].Item.Id == id)
+            {
+                ItemList.SelectedIndex = i;
+                ItemList.ScrollIntoView(_rows[i]);
+                return;
+            }
+        }
+    }
+
     private void DeleteSelected()
     {
         FlushPendingSearch();
@@ -768,13 +789,13 @@ public partial class MainWindow : Window
 
         if (row.Item.IsSensitive)
         {
-            SetStatus("敏感内容只留在内存里，不能编辑");
+            SetStatus("敏感内容只留在内存里，不能编辑", warning: true);
             return;
         }
 
         if (row.Item.Type != ClipType.Text)
         {
-            SetStatus("只有文本条目可以编辑");
+            SetStatus("只有文本条目可以编辑", warning: true);
             return;
         }
 
@@ -782,7 +803,7 @@ public partial class MainWindow : Window
         var stored = _store.GetById(row.Item.Id);
         if (stored is null)
         {
-            SetStatus("这条记录已经不存在了");
+            SetStatus("这条记录已经不存在了", warning: true);
             RefreshItems();
             return;
         }
@@ -801,7 +822,7 @@ public partial class MainWindow : Window
                 hash,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
         {
-            SetStatus("相同内容已经存在，这次修改没有保存");
+            SetStatus("相同内容已经存在，这次修改没有保存", warning: true);
             return;
         }
 
@@ -1021,6 +1042,13 @@ public partial class MainWindow : Window
     {
         _searchDelay.Stop();
         RefreshItems();
+    }
+
+    private void ClearSearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = string.Empty;
+        RefreshItems();
+        SearchBox.Focus();
     }
 
     /// <summary>
@@ -1314,7 +1342,7 @@ public partial class MainWindow : Window
             // nothing in the store to pin.
             if (row.Item.IsSensitive)
             {
-                SetStatus("敏感内容只留在内存里，不能置顶");
+                SetStatus("敏感内容只留在内存里，不能置顶", warning: true);
             }
             else
             {

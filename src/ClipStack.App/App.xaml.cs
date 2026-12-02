@@ -144,7 +144,8 @@ public partial class App : Application
             if (!silent)
             {
                 _panel.SetStatus(
-                    $"全局快捷键 {hotkeyText} 被其他程序占用，暂时只能通过再次启动本程序唤出；可在托盘菜单的「设置」里换一个");
+                    $"全局快捷键 {hotkeyText} 被其他程序占用，暂时只能通过再次启动本程序唤出；可在托盘菜单的「设置」里换一个",
+                    warning: true);
             }
         }
     }
