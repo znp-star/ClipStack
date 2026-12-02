@@ -110,6 +110,21 @@ public sealed class SensitiveQueueTests
     }
 
     [Fact]
+    public void TotalBytesTracksReplacementAndDelete()
+    {
+        var queue = new SensitiveQueue();
+
+        var item = queue.Add(ClipPayload.ForText("abcdef"), 1_000);
+        Assert.Equal(6, queue.TotalBytes);
+
+        queue.Add(ClipPayload.ForText("abcdef"), 2_000);
+        Assert.Equal(6, queue.TotalBytes);
+
+        Assert.True(queue.Delete(item.Id));
+        Assert.Equal(0, queue.TotalBytes);
+    }
+
+    [Fact]
     public void DeleteAndClearRemoveEntries()
     {
         var queue = new SensitiveQueue();

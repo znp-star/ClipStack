@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using ClipStack.Core.Interop;
 using ClipStack.Core.Logging;
 using ClipStack.Core.Models;
@@ -5,55 +6,139 @@ using ClipStack.Core.Models;
 namespace ClipStack.Core.Clipboard;
 
 /// <summary>
-/// Listens for clipboard updates through a message-only window and raises
-/// <see cref="ClipboardChanged"/> on the thread that created the monitor.
+/// Listens for clipboard updates on a dedicated STA thread. Reading the clipboard can block on
+/// <c>OpenClipboard</c> retries, delayed rendering and DIB-to-PNG conversion, so keeping it off
+/// the UI thread is what keeps the panel and the global hotkey responsive while a large
+/// screenshot is being captured.
 /// </summary>
 public sealed class ClipboardMonitor : IDisposable
 {
     private static readonly string OwnProcessName =
         Path.GetFileNameWithoutExtension(Environment.ProcessPath) ?? "ClipStack";
 
-    private readonly NativeMessageWindow _window;
-    private bool _started;
+    private readonly ManualResetEventSlim _ready = new(false);
+    private Thread? _thread;
+    private uint _threadId;
+    private Exception? _startError;
+    private volatile bool _stop;
+    private volatile bool _paused;
     private bool _disposed;
 
-    public ClipboardMonitor()
-    {
-        _window = new NativeMessageWindow("ClipStack.ClipboardMonitor");
-        _window.MessageReceived += OnMessage;
-    }
-
+    /// <summary>Raised on the monitor's background thread.</summary>
     public event EventHandler<ClipPayload>? ClipboardChanged;
 
-    public bool IsPaused { get; set; }
+    public bool IsPaused
+    {
+        get => _paused;
+        set => _paused = value;
+    }
 
     public void Start()
     {
-        if (_started || _disposed)
+        if (_thread is not null || _disposed)
         {
             return;
         }
 
-        if (!NativeMethods.AddClipboardFormatListener(_window.Handle))
+        _ready.Reset();
+        _startError = null;
+        _stop = false;
+
+        var thread = new Thread(Run)
         {
-            throw new InvalidOperationException(
-                $"AddClipboardFormatListener failed: {System.Runtime.InteropServices.Marshal.GetLastWin32Error()}");
+            IsBackground = true,
+            Name = "ClipStack.ClipboardMonitor",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+
+        _thread = thread;
+        thread.Start();
+
+        if (!_ready.Wait(TimeSpan.FromSeconds(5)))
+        {
+            _thread = null;
+            throw new TimeoutException("Clipboard monitor did not start within 5 seconds.");
         }
 
-        _started = true;
-        Log.Info("Clipboard monitor started");
+        if (_startError is { } error)
+        {
+            _thread = null;
+            throw new InvalidOperationException("Clipboard monitor failed to start.", error);
+        }
     }
 
     public void Stop()
     {
-        if (!_started)
+        var thread = _thread;
+        if (thread is null)
         {
             return;
         }
 
-        NativeMethods.RemoveClipboardFormatListener(_window.Handle);
-        _started = false;
-        Log.Info("Clipboard monitor stopped");
+        _stop = true;
+
+        var threadId = _threadId;
+        if (threadId != 0)
+        {
+            NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        if (!thread.Join(TimeSpan.FromSeconds(3)))
+        {
+            Log.Warn("Clipboard monitor thread did not stop in time");
+        }
+
+        _thread = null;
+        _threadId = 0;
+    }
+
+    private void Run()
+    {
+        try
+        {
+            _threadId = NativeMethods.GetCurrentThreadId();
+
+            // Create the thread's message queue before Start returns, so a Stop that arrives
+            // before the loop's first GetMessage still finds a queue for WM_QUIT.
+            NativeMethods.PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
+
+            using var window = new NativeMessageWindow("ClipStack.ClipboardMonitor");
+            window.MessageReceived += OnMessage;
+
+            if (!NativeMethods.AddClipboardFormatListener(window.Handle))
+            {
+                throw new InvalidOperationException(
+                    $"AddClipboardFormatListener failed: {Marshal.GetLastWin32Error()}");
+            }
+
+            _ready.Set();
+            Log.Info("Clipboard monitor started");
+
+            while (!_stop)
+            {
+                var result = NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0);
+                if (result <= 0)
+                {
+                    break;
+                }
+
+                NativeMethods.TranslateMessage(ref message);
+                NativeMethods.DispatchMessageW(ref message);
+            }
+
+            NativeMethods.RemoveClipboardFormatListener(window.Handle);
+            Log.Info("Clipboard monitor stopped");
+        }
+        catch (Exception ex)
+        {
+            _startError = ex;
+            _ready.Set();
+            Log.Error("Clipboard monitor failed", ex);
+        }
+        finally
+        {
+            _threadId = 0;
+        }
     }
 
     private void OnMessage(WindowMessage message)
@@ -105,7 +190,7 @@ public sealed class ClipboardMonitor : IDisposable
         }
 
         _disposed = true;
+        ClipboardChanged = null;
         Stop();
-        _window.Dispose();
     }
 }

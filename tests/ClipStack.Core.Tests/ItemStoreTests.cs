@@ -241,6 +241,36 @@ public sealed class ItemStoreTests : IDisposable
     }
 
     [Fact]
+    public void QueryForListClipsTextAndDropsRichFormats()
+    {
+        var text = new string('x', 5000);
+        var item = _store.AddOrTouch(ClipPayload.ForText(text, "<b>html</b>", "{\\rtf1}"), 1_000);
+
+        var row = Assert.Single(_store.QueryForList(null, null, 10));
+
+        Assert.Equal(4096, row.Text!.Length);
+        Assert.Null(row.Html);
+        Assert.Null(row.Rtf);
+
+        var full = _store.GetById(item.Id);
+        Assert.NotNull(full);
+        Assert.Equal(text, full.Text);
+        Assert.Equal("<b>html</b>", full.Html);
+        Assert.Equal("{\\rtf1}", full.Rtf);
+    }
+
+    [Fact]
+    public void QueryForListKeepsFilePathsIntact()
+    {
+        var paths = new[] { @"C:\one.txt", @"C:\two.txt" };
+        _store.AddOrTouch(ClipPayload.ForFiles(paths), 1_000);
+
+        var row = Assert.Single(_store.QueryForList(null, ClipType.File, 10));
+
+        Assert.Equal(string.Join("\r\n", paths), row.Text);
+    }
+
+    [Fact]
     public void ExistingDatabaseGainsLinkColumnAndClassification()
     {
         var path = Path.Combine(_directory, "legacy.db");

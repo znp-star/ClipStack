@@ -14,6 +14,11 @@ public sealed class SensitiveQueue
     private readonly object _gate = new();
     private long _nextId = -1;
 
+    // Running total instead of recomputing every entry's UTF-8 size whenever the queue is
+    // trimmed: at the 100MB budget that turned one removal into repeatedly encoding the whole
+    // queue.
+    private long _totalBytes;
+
     public SensitiveQueue(int maxItems = 50, long maxBytes = 100L * 1024 * 1024, TimeSpan? ttl = null)
     {
         MaxItems = maxItems > 0 ? maxItems : 50;
@@ -45,7 +50,7 @@ public sealed class SensitiveQueue
         {
             lock (_gate)
             {
-                return _items.Sum(EstimateBytes);
+                return _totalBytes;
             }
         }
     }
@@ -66,6 +71,7 @@ public sealed class SensitiveQueue
             var id = existingIndex >= 0 ? _items[existingIndex].Id : _nextId--;
             if (existingIndex >= 0)
             {
+                _totalBytes -= EstimateBytes(_items[existingIndex]);
                 _items.RemoveAt(existingIndex);
             }
 
@@ -89,6 +95,7 @@ public sealed class SensitiveQueue
             };
 
             _items.Add(item);
+            _totalBytes += EstimateBytes(item);
             TrimLocked();
             return item;
         }
@@ -132,6 +139,7 @@ public sealed class SensitiveQueue
                 return false;
             }
 
+            _totalBytes -= EstimateBytes(_items[index]);
             _items.RemoveAt(index);
             return true;
         }
@@ -151,26 +159,47 @@ public sealed class SensitiveQueue
         lock (_gate)
         {
             _items.Clear();
+            _totalBytes = 0;
         }
     }
 
     private int PurgeLocked(long nowMs)
     {
         var cutoff = nowMs - (long)Ttl.TotalMilliseconds;
-        return _items.RemoveAll(item => item.CreatedAtMs < cutoff);
+        var removed = 0;
+
+        for (var i = _items.Count - 1; i >= 0; i--)
+        {
+            if (_items[i].CreatedAtMs >= cutoff)
+            {
+                continue;
+            }
+
+            _totalBytes -= EstimateBytes(_items[i]);
+            _items.RemoveAt(i);
+            removed++;
+        }
+
+        return removed;
     }
 
     private void TrimLocked()
     {
         while (_items.Count > MaxItems)
         {
-            _items.RemoveAt(0);
+            RemoveOldestLocked();
         }
 
-        while (_items.Count > 1 && _items.Sum(EstimateBytes) > MaxBytes)
+        while (_items.Count > 1 && _totalBytes > MaxBytes)
         {
-            _items.RemoveAt(0);
+            RemoveOldestLocked();
         }
+    }
+
+    private void RemoveOldestLocked()
+    {
+        _totalBytes -= EstimateBytes(_items[0]);
+        _items.RemoveAt(0);
     }
 
     private static long EstimateBytes(ClipItem item)

@@ -33,6 +33,9 @@ public partial class MainWindow : Window
     private readonly SensitiveQueue _queue;
     private readonly ObservableCollection<ItemRow> _rows = [];
     private readonly DispatcherTimer _tipDelay = new() { Interval = TimeSpan.FromMilliseconds(280) };
+
+    /// <summary>Typing should not run a database query per keystroke.</summary>
+    private readonly DispatcherTimer _searchDelay = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private Dictionary<HotkeyAction, HotkeyGesture> _hotkeys = Hotkeys.Resolve(null);
     private IntPtr _target;
 
@@ -44,6 +47,11 @@ public partial class MainWindow : Window
     private bool _linksOnly;
     private bool _sensitiveOnly;
     private bool _suppressDeactivate;
+
+    // Set while ShowPanel resets the search box and filter bar: each reset normally raises its
+    // change event, and letting those refresh would rebuild the list two or three times before
+    // the panel is even on screen.
+    private bool _suppressRefresh;
     private bool _ready;
     private bool _previewTip = true;
 
@@ -93,6 +101,7 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         IsVisibleChanged += OnIsVisibleChanged;
         _tipDelay.Tick += OnTipDelayElapsed;
+        _searchDelay.Tick += OnSearchDelayElapsed;
 
         _ready = true;
         UpdateHints();
@@ -189,15 +198,25 @@ public partial class MainWindow : Window
         var (targetApp, _) = WindowInfo.Describe(target);
         Log.Info($"Panel shown, target={targetApp ?? "none"}");
 
-        if (!string.IsNullOrEmpty(SearchBox.Text))
+        // Reset the search box and filter bar together, then refresh once. Without the flag the
+        // two change handlers would each rebuild the whole list.
+        _suppressRefresh = true;
+        try
         {
-            SearchBox.Text = string.Empty;
-        }
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+            {
+                SearchBox.Text = string.Empty;
+            }
 
-        // Every invocation starts from the full history, like Win+V.
-        if (FilterAll.IsChecked != true)
+            // Every invocation starts from the full history, like Win+V.
+            if (FilterAll.IsChecked != true)
+            {
+                FilterAll.IsChecked = true;
+            }
+        }
+        finally
         {
-            FilterAll.IsChecked = true;
+            _suppressRefresh = false;
         }
 
         RefreshItems();
@@ -251,9 +270,9 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Hidden is the normal state of a tray app, and the rows are a preview nobody is looking at:
-    /// each one keeps its entry's full text plus HTML/RTF renditions, an optional decoded
-    /// thumbnail and, if it was hovered, an 800px preview. Dropping them on hide returns that
-    /// memory; opening again rebuilds from the store, which costs a few milliseconds.
+    /// each one keeps a preview-sized text, an optional decoded thumbnail and, if it was hovered,
+    /// an 800px preview. Dropping them on hide returns that memory; opening again rebuilds from
+    /// the store, which costs a few milliseconds.
     /// </summary>
     private void OnIsVisibleChanged(object? sender, DependencyPropertyChangedEventArgs e)
     {
@@ -263,6 +282,7 @@ public partial class MainWindow : Window
         }
 
         _tipDelay.Stop();
+        _searchDelay.Stop();
         HideRowTip();
         _pendingRow = null;
         _pendingAnchor = null;
@@ -295,10 +315,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Any explicit refresh already sees the latest search text, so a pending debounce would
+        // only do the same work a second time.
+        _searchDelay.Stop();
+
         var previousId = (ItemList.SelectedItem as ItemRow)?.Item.Id;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var stored = _store.Query(SearchBox.Text, _filter, MaxRows, _linksOnly);
+        // The sensitive filter shows only the in-memory queue; querying the database for it used
+        // to be thrown away.
+        IReadOnlyList<ClipItem> stored = _sensitiveOnly
+            ? []
+            : _store.QueryForList(SearchBox.Text, _filter, MaxRows, _linksOnly);
         var sensitive = _queue.Query(SearchBox.Text, _filter, _linksOnly, now);
 
         // Pinned entries stay on top; everything else, sensitive or not, is one time flow. Folded,
@@ -357,6 +385,22 @@ public partial class MainWindow : Window
 
         ItemList.SelectedIndex = restoredIndex;
         ItemList.ScrollIntoView(ItemList.SelectedItem);
+    }
+
+    /// <summary>
+    /// Runs a search that is still waiting out its debounce before an action reads the selection.
+    /// Without this, typing a query and pressing Enter within the delay would paste the row that
+    /// was selected before the query ran.
+    /// </summary>
+    private void FlushPendingSearch()
+    {
+        if (!_searchDelay.IsEnabled)
+        {
+            return;
+        }
+
+        _searchDelay.Stop();
+        RefreshItems();
     }
 
     /// <summary>
@@ -491,10 +535,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Sensitive entries never reach the store, so there is no usage counter to bump.
-        if (!row.Item.IsSensitive)
+        var item = row.Item;
+
+        // Rows hold a preview-sized copy of the text, so pasting has to read the full row back.
+        // The copy in the panel is enough for the preview and the tip, not for the clipboard.
+        if (!item.IsSensitive)
         {
-            _store.Touch(row.Item.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var stored = _store.GetById(item.Id);
+            if (stored is null)
+            {
+                SetStatus("这条记录已经不存在了");
+                RefreshItems();
+                return;
+            }
+
+            item = stored;
+            _store.Touch(item.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
         _suppressDeactivate = true;
@@ -502,7 +558,7 @@ public partial class MainWindow : Window
         SaveGeometry();
         Hide();
 
-        var payload = row.Item.ToPastePayload(plainText);
+        var payload = item.ToPastePayload(plainText);
         if (payload.ImagePng is { Length: > 0 } png)
         {
             // Chromium-based apps ignore the raw PNG clipboard format; hand them DIB pixels too.
@@ -524,6 +580,8 @@ public partial class MainWindow : Window
 
     private void MoveSelection(int delta)
     {
+        FlushPendingSearch();
+
         if (_rows.Count == 0)
         {
             return;
@@ -537,6 +595,8 @@ public partial class MainWindow : Window
 
     private void TogglePinSelected()
     {
+        FlushPendingSearch();
+
         if (ItemList.SelectedItem is not ItemRow row)
         {
             return;
@@ -665,6 +725,8 @@ public partial class MainWindow : Window
 
     private void DeleteSelected()
     {
+        FlushPendingSearch();
+
         if (ItemList.SelectedItem is not ItemRow row)
         {
             return;
@@ -697,6 +759,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void EditSelected()
     {
+        FlushPendingSearch();
+
         if (ItemList.SelectedItem is not ItemRow row)
         {
             return;
@@ -714,16 +778,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Same reason as pasting: the row only carries a preview, so edit the stored text.
+        var stored = _store.GetById(row.Item.Id);
+        if (stored is null)
+        {
+            SetStatus("这条记录已经不存在了");
+            RefreshItems();
+            return;
+        }
+
         // The dialog deactivates this window; without the flag the panel would hide behind it.
-        var dialog = new EditWindow(row.Item.Text ?? string.Empty);
-        if (ShowDialogSuppressed(dialog) != true || dialog.EditedText == (row.Item.Text ?? string.Empty))
+        var dialog = new EditWindow(stored.Text ?? string.Empty);
+        if (ShowDialogSuppressed(dialog) != true || dialog.EditedText == (stored.Text ?? string.Empty))
         {
             return;
         }
 
         var hash = ClipPayload.ForText(dialog.EditedText).ContentHash;
         if (!_store.UpdateText(
-                row.Item.Id,
+                stored.Id,
                 dialog.EditedText,
                 hash,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
@@ -760,7 +833,10 @@ public partial class MainWindow : Window
         _linksOnly = tag == "link";
         _sensitiveOnly = tag == "sensitive";
 
-        RefreshItems();
+        if (!_suppressRefresh)
+        {
+            RefreshItems();
+        }
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -813,10 +889,12 @@ public partial class MainWindow : Window
                 break;
 
             case HotkeyAction.Paste:
+                FlushPendingSearch();
                 PasteSelected();
                 break;
 
             case HotkeyAction.PastePlain:
+                FlushPendingSearch();
                 PasteSelected(plainText: true);
                 break;
 
@@ -924,7 +1002,26 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Background);
     }
 
-    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshItems();
+    /// <summary>
+    /// Waits for the typing to pause before querying. The lookup is a full-text LIKE scan, so
+    /// running it per keystroke makes a long history feel sticky.
+    /// </summary>
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _suppressRefresh)
+        {
+            return;
+        }
+
+        _searchDelay.Stop();
+        _searchDelay.Start();
+    }
+
+    private void OnSearchDelayElapsed(object? sender, EventArgs e)
+    {
+        _searchDelay.Stop();
+        RefreshItems();
+    }
 
     /// <summary>
     /// Pointer over the list: show the preview for the row under the cursor, after a short delay so
@@ -1304,6 +1401,8 @@ public partial class MainWindow : Window
     {
         // Nothing about quitting may hinge on geometry: base.OnClosed raises Closed, and that
         // is what shuts the application down.
+        _searchDelay.Stop();
+
         try
         {
             SaveGeometry();

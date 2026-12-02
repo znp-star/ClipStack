@@ -13,6 +13,18 @@ public sealed class ItemStore : IDisposable
         "id, content_hash, type, text, html, rtf, image_path, source_app, source_title, " +
         "created_at, last_used_at, use_count, pinned, pinned_at, is_link";
 
+    /// <summary>
+    /// List rows need enough text for the two-line preview and the 4000-char hover tip, not the
+    /// whole entry: a copied log or base64 blob can be megabytes and holding 200 of them for a
+    /// panel that is about to be hidden again is wasted memory. HTML and RTF are dropped too;
+    /// <see cref="GetById"/> loads the full row when the user actually pastes or edits.
+    /// </summary>
+    private const string SelectSummaryColumns =
+        "id, content_hash, type, " +
+        "CASE WHEN type = 'file' THEN text ELSE substr(text, 1, 4096) END AS text, " +
+        "NULL AS html, NULL AS rtf, image_path, source_app, source_title, " +
+        "created_at, last_used_at, use_count, pinned, pinned_at, is_link";
+
     private const string Schema = """
         CREATE TABLE IF NOT EXISTS items (
             id           INTEGER PRIMARY KEY,
@@ -142,7 +154,8 @@ public sealed class ItemStore : IDisposable
 
             using (var command = _connection.CreateCommand())
             {
-                command.CommandText = """
+                // RETURNING saves the follow-up SELECT by hash; the upsert already knows the row.
+                command.CommandText = $"""
                     INSERT INTO items
                         (content_hash, type, text, html, rtf, image_path, source_app, source_title,
                          created_at, last_used_at, use_count, pinned, is_link)
@@ -152,7 +165,8 @@ public sealed class ItemStore : IDisposable
                         last_used_at = $now,
                         use_count    = use_count + 1,
                         image_path   = COALESCE(image_path, $image),
-                        is_link      = $link;
+                        is_link      = $link
+                    RETURNING {SelectColumns};
                     """;
                 command.Parameters.AddWithValue("$hash", payload.ContentHash);
                 command.Parameters.AddWithValue("$type", payload.Type.ToDbValue());
@@ -166,11 +180,12 @@ public sealed class ItemStore : IDisposable
                 command.Parameters.AddWithValue(
                     "$link",
                     payload.Type == ClipType.Text && LinkText.Is(payload.Text) ? 1 : 0);
-                command.ExecuteNonQuery();
-            }
 
-            return GetByHashLocked(payload.ContentHash)
-                ?? throw new InvalidOperationException("Item disappeared right after insert.");
+                using var reader = command.ExecuteReader();
+                return reader.Read()
+                    ? Map(reader)
+                    : throw new InvalidOperationException("Item disappeared right after insert.");
+            }
         }
     }
 
@@ -214,7 +229,20 @@ public sealed class ItemStore : IDisposable
         }
     }
 
-    public IReadOnlyList<ClipItem> Query(string? search, ClipType? type, int limit, bool linksOnly = false)
+    public IReadOnlyList<ClipItem> Query(string? search, ClipType? type, int limit, bool linksOnly = false) =>
+        QueryCore(SelectColumns, search, type, limit, linksOnly);
+
+    /// <summary>
+    /// Same selection and order as <see cref="Query"/>, but rows carry only what the list renders:
+    /// text clipped for the preview/tip and no HTML/RTF. Fetch the full row with
+    /// <see cref="GetById"/> before pasting or editing.
+    /// </summary>
+    public IReadOnlyList<ClipItem> QueryForList(string? search, ClipType? type, int limit,
+        bool linksOnly = false) =>
+        QueryCore(SelectSummaryColumns, search, type, limit, linksOnly);
+
+    private IReadOnlyList<ClipItem> QueryCore(string columns, string? search, ClipType? type, int limit,
+        bool linksOnly)
     {
         var like = string.IsNullOrWhiteSpace(search) ? null : $"%{EscapeLike(search.Trim())}%";
 
@@ -222,7 +250,7 @@ public sealed class ItemStore : IDisposable
         {
             using var command = _connection.CreateCommand();
             command.CommandText = $"""
-                SELECT {SelectColumns}
+                SELECT {columns}
                 FROM items
                 WHERE ($type IS NULL OR type = $type)
                   AND ($linksOnly = 0 OR is_link = 1)
@@ -411,14 +439,6 @@ public sealed class ItemStore : IDisposable
         File.WriteAllBytes(temp, png);
         File.Move(temp, path, overwrite: true);
         return path;
-    }
-
-    private ClipItem? GetByHashLocked(string hash)    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = $"SELECT {SelectColumns} FROM items WHERE content_hash = $hash;";
-        command.Parameters.AddWithValue("$hash", hash);
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? Map(reader) : null;
     }
 
     private static ClipItem Map(SqliteDataReader reader) => new()

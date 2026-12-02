@@ -210,9 +210,13 @@ public partial class App : Application
         Log.Info("Settings saved");
     }
 
+    /// <summary>
+    /// Runs on the clipboard monitor's background thread, so the store work stays off the UI
+    /// thread. The panel is the only UI touchpoint and is refreshed through its dispatcher.
+    /// </summary>
     private void OnClipboardChanged(object? sender, ClipPayload payload)
     {
-        if (_store is null || _queue is null)
+        if (_shuttingDown || _store is null || _queue is null)
         {
             return;
         }
@@ -241,10 +245,7 @@ public partial class App : Application
                     $"({payload.ContentHash[..8]}, {verdict.Reason}: {verdict.Detail}) " +
                     $"from {payload.SourceApp ?? "unknown"}");
 
-                if (_panel is { IsVisible: true })
-                {
-                    _panel.RefreshItems();
-                }
+                RefreshPanelIfVisible();
 
                 return;
             }
@@ -255,14 +256,43 @@ public partial class App : Application
                 $"({payload.ContentHash[..8]}, {payload.Text?.Length ?? 0} chars, use_count={item.UseCount}) " +
                 $"from {payload.SourceApp ?? "unknown"}");
 
-            if (_panel is { IsVisible: true })
-            {
-                _panel.RefreshItems();
-            }
+            RefreshPanelIfVisible();
         }
         catch (Exception ex)
         {
             Log.Error("Failed to store clipboard item", ex);
+        }
+    }
+
+    /// <summary>
+    /// Called from the clipboard worker thread. Reading <c>IsVisible</c> off the UI thread is not
+    /// allowed, so the check runs inside the dispatcher callback as well.
+    /// </summary>
+    private void RefreshPanelIfVisible()
+    {
+        var panel = _panel;
+        if (panel is null || _shuttingDown || panel.Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            panel.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_shuttingDown && panel.IsVisible)
+                {
+                    panel.RefreshItems();
+                }
+            }), DispatcherPriority.Background);
+        }
+        catch (TaskCanceledException)
+        {
+            // The dispatcher is shutting down.
+        }
+        catch (InvalidOperationException)
+        {
+            // Same race, surfaced by the dispatcher as an invalid operation.
         }
     }
 
@@ -792,12 +822,14 @@ public partial class App : Application
         _cleanupTimer?.Stop();
         _cleanupTimer = null;
 
+        // Stop ingest first, so nothing can be written after the final purge.
+        _monitor?.Dispose();
+
         // Last chance to drop expired entries: the panel may stay in the tray for days.
         PurgeExpired();
 
         _tray?.Dispose();
         _hotkey?.Dispose();
-        _monitor?.Dispose();
 
         // The in-memory queue disappears with the process; drop it before the store closes.
         _queue?.Clear();
