@@ -23,6 +23,9 @@ public partial class MainWindow : Window
     private const double MinPanelWidth = 320;
     private const double MinPanelHeight = 240;
 
+    /// <summary>Approximate row height for PageUp/PageDown; matches the row template's MinHeight.</summary>
+    private const double RowHeight = 62;
+
     /// <summary>Characters the text tip shows before it stops. Pasted logs can be megabytes.</summary>
     private const int TipTextLimit = 4000;
 
@@ -591,8 +594,49 @@ public partial class MainWindow : Window
             return;
         }
 
-        var index = Math.Clamp(ItemList.SelectedIndex + delta, 0, _rows.Count - 1);
-        ItemList.SelectedIndex = index;
+        SelectIndex(ItemList.SelectedIndex + delta);
+    }
+
+    /// <summary>Moves roughly one viewport; PageUp/PageDown are expected in any keyboard-first list.</summary>
+    private void MovePage(int direction)
+    {
+        FlushPendingSearch();
+
+        if (_rows.Count == 0)
+        {
+            return;
+        }
+
+        if (ItemList.SelectedIndex < 0)
+        {
+            SelectIndex(0);
+            return;
+        }
+
+        var page = Math.Max(1, (int)(ItemList.ActualHeight / RowHeight));
+        SelectIndex(ItemList.SelectedIndex + direction * page);
+    }
+
+    private void MoveToBoundary(bool end)
+    {
+        FlushPendingSearch();
+
+        if (_rows.Count == 0)
+        {
+            return;
+        }
+
+        SelectIndex(end ? _rows.Count - 1 : 0);
+    }
+
+    private void SelectIndex(int index)
+    {
+        if (_rows.Count == 0)
+        {
+            return;
+        }
+
+        ItemList.SelectedIndex = Math.Clamp(index, 0, _rows.Count - 1);
         ItemList.ScrollIntoView(ItemList.SelectedItem);
         UpdateTipForSelection();
     }
@@ -890,6 +934,32 @@ public partial class MainWindow : Window
 
             case Key.Up when SearchBox.IsKeyboardFocusWithin:
                 MoveSelection(-1);
+                e.Handled = true;
+                return;
+
+            case Key.PageDown when SearchBox.IsKeyboardFocusWithin:
+                MovePage(1);
+                e.Handled = true;
+                return;
+
+            case Key.PageUp when SearchBox.IsKeyboardFocusWithin:
+                MovePage(-1);
+                e.Handled = true;
+                return;
+
+            // Home/End belong to the caret while a query is being edited; with an empty search
+            // box there is no caret position to move, so they jump through the list instead.
+            case Key.Home when SearchBox.IsKeyboardFocusWithin
+                && SearchBox.Text.Length == 0
+                && modifiers == HotkeyModifiers.None:
+                MoveToBoundary(end: false);
+                e.Handled = true;
+                return;
+
+            case Key.End when SearchBox.IsKeyboardFocusWithin
+                && SearchBox.Text.Length == 0
+                && modifiers == HotkeyModifiers.None:
+                MoveToBoundary(end: true);
                 e.Handled = true;
                 return;
         }

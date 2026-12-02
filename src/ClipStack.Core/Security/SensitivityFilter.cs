@@ -8,7 +8,7 @@ public enum SensitivityReason
 {
     None,
 
-    /// <summary>The producer flagged the content with ExcludeClipboardContentFromMonitorProcessing.</summary>
+    /// <summary>The producer asked the history/cloud not to keep the content.</summary>
     ProducerOptOut,
 
     /// <summary>It came from a password manager or a private browser window.</summary>

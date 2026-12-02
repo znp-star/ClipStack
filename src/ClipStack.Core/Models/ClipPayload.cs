@@ -22,8 +22,10 @@ public sealed class ClipPayload
     public string? SourceTitle { get; private init; }
 
     /// <summary>
-    /// The producer asked the clipboard history to skip this content
-    /// (<c>ExcludeClipboardContentFromMonitorProcessing</c>), which password managers use.
+    /// The producer asked the clipboard history to skip this content: either the legacy
+    /// <c>ExcludeClipboardContentFromMonitorProcessing</c> marker or one of the Windows 11
+    /// <c>CanIncludeInClipboardHistory</c> / <c>CanUploadToCloudClipboard</c> flags set to zero.
+    /// Password managers use these to keep secrets out of history and cloud sync.
     /// </summary>
     public bool Excluded { get; private init; }
 

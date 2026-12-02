@@ -46,9 +46,8 @@ public static class ClipboardReader
                     return null;
                 }
 
-                // The flag has to be read while the clipboard is still open.
-                return payload.WithExcluded(
-                    NativeMethods.IsClipboardFormatAvailable(ClipboardFormats.ExcludeFromHistory));
+                // The flags have to be read while the clipboard is still open.
+                return payload.WithExcluded(IsExcluded());
             }
             finally
             {
@@ -58,6 +57,62 @@ public static class ClipboardReader
 
         Log.Warn("OpenClipboard failed after retries; clipboard update skipped");
         return null;
+    }
+
+    /// <summary>
+    /// The producer opted out if the legacy format is present, or if either Windows 11 flag is
+    /// present with value 0. A flag that cannot be read is treated as opt-out: keeping a secret
+    /// in memory for a few minutes is cheaper than writing it to disk.
+    /// </summary>
+    private static bool IsExcluded()
+    {
+        if (NativeMethods.IsClipboardFormatAvailable(ClipboardFormats.ExcludeFromHistory))
+        {
+            return true;
+        }
+
+        return OptsOut(ClipboardFormats.CanIncludeInClipboardHistory)
+            || OptsOut(ClipboardFormats.CanUploadToCloudClipboard);
+    }
+
+    private static bool OptsOut(uint format)
+    {
+        if (!NativeMethods.IsClipboardFormatAvailable(format))
+        {
+            return false;
+        }
+
+        var value = ReadDword(format);
+        return value is null || value == 0;
+    }
+
+    private static uint? ReadDword(uint format)
+    {
+        var handle = NativeMethods.GetClipboardData(format);
+        if (handle == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var pointer = NativeMethods.GlobalLock(handle);
+        if (pointer == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (NativeMethods.GlobalSize(handle).ToUInt64() < sizeof(uint))
+            {
+                return null;
+            }
+
+            return unchecked((uint)Marshal.ReadInt32(pointer));
+        }
+        finally
+        {
+            NativeMethods.GlobalUnlock(handle);
+        }
     }
 
     private static ClipPayload? ReadLocked()
