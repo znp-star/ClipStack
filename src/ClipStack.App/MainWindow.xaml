@@ -5,7 +5,7 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="ClipStack"
         Width="420" Height="520"
-        MinWidth="320" MinHeight="240"
+        MinWidth="320" MinHeight="320"
         WindowStyle="None"
         ResizeMode="CanResize"
         Background="Transparent"
@@ -19,12 +19,16 @@
         KeyboardNavigation.TabNavigation="Cycle">
 
     <Window.Resources>
-        <!-- Filter bar chip: a radio button rendered as a pill so the whole bar reads as one control. -->
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <!-- Segmented filter tab. The selected state is a raised neutral pill (ClipDock-style),
+             not the accent tint used for the list selection. -->
         <Style x:Key="FilterChip" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontSize" Value="11.5" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Padding" Value="8,3" />
             <!-- The panel keeps the search box focused; Ctrl+Tab is the keyboard path through
                  filters, so a click must not take the caret away either. -->
             <Setter Property="Focusable" Value="False" />
@@ -36,8 +40,8 @@
                                 Background="Transparent"
                                 BorderBrush="Transparent"
                                 BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="9,2">
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -47,10 +51,11 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="ChipBorder" Property="Background"
-                                        Value="{DynamicResource SelectionBrush}" />
+                                        Value="{DynamicResource SegmentSelectedBrush}" />
                                 <Setter TargetName="ChipBorder" Property="BorderBrush"
-                                        Value="{DynamicResource SelectionEdgeBrush}" />
+                                        Value="{DynamicResource SegmentSelectedEdgeBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -121,13 +126,118 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!-- Compact app header, borrowed from ClipDock: brand on the left, pinned toggle on
+                 the right. The toggle is hidden when there is nothing pinned. -->
+            <Grid Grid.Row="0" Margin="2,0,2,8" Height="26">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#7C5CFF" Offset="0" />
+                                <GradientStop Color="#4B6CF0" Offset="0.58" />
+                                <GradientStop Color="#3AA7FF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Viewbox Margin="3">
+                            <Canvas Width="16" Height="16">
+                                <Path Data="M3.2,4.6 L3.2,12.4 A1.4,1.4 0 0 0 4.6,13.8 L11.4,13.8 A1.4,1.4 0 0 0 12.8,12.4 L12.8,4.6 M6,2.2 L10,2.2 L10,4.4 L6,4.4 Z M5.5,7.5 L10.5,7.5 M5.5,10 L10.5,10"
+                                      Stroke="White"
+                                      StrokeThickness="1.2"
+                                      Fill="Transparent"
+                                      StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="ClipStack"
+                               Margin="7,0,0,0"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Border Margin="6,0,0,0"
+                            Padding="5,0"
+                            VerticalAlignment="Center"
+                            CornerRadius="8"
+                            BorderBrush="{DynamicResource EdgeBrush}"
+                            BorderThickness="1">
+                        <TextBlock Text="本地"
+                                   FontSize="9"
+                                   Foreground="{DynamicResource TextTertiaryBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <Button x:Name="PinnedToggle"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Focusable="False"
+                        Cursor="Hand"
+                        Click="PinnedToggle_Click"
+                        ToolTip="收起置顶条目"
+                        AutomationProperties.Name="展开或收起置顶条目">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="ToggleBorder"
+                                    Background="Transparent"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="6,2">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="ToggleBorder" Property="Background"
+                                            Value="{DynamicResource HoverBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock x:Name="PinnedLabel"
+                                   Text="&#xE718;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="11"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Border x:Name="PinnedCountBadge"
+                                MinHeight="15"
+                                Margin="3,0,0,0"
+                                Padding="4,0"
+                                VerticalAlignment="Center"
+                                CornerRadius="7.5"
+                                BorderThickness="1"
+                                BorderBrush="Transparent"
+                                Background="{DynamicResource PinnedRowBrush}"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="PinnedCountText"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       TextAlignment="Center"
+                                       Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <TextBlock x:Name="PinnedChevron"
+                                   Text="&#xE70D;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="9"
+                                   Margin="2,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
             <!-- Search -->
-            <Border Grid.Row="0"
+            <Border Grid.Row="1"
                     Height="38"
                     Background="{DynamicResource CardBrush}"
                     BorderThickness="1"
@@ -199,15 +309,15 @@
                 </Grid>
             </Border>
 
-            <!-- Filter bar, with the pinned-block toggle parked on its right edge. The chips wrap
-                 instead of clipping, because the toggle takes width away from a narrow panel. -->
-            <Grid Grid.Row="1" Margin="2,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <WrapPanel Grid.Column="0" Orientation="Horizontal">
+            <!-- Segmented filter bar, full width; the pinned toggle lives in the header. -->
+            <Border Grid.Row="2"
+                    Margin="2,0,2,8"
+                    Background="{DynamicResource SegmentTrackBrush}"
+                    BorderBrush="{DynamicResource EdgeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="2">
+                <UniformGrid Columns="6">
                     <RadioButton x:Name="FilterAll"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
@@ -245,77 +355,11 @@
                                  Tag="sensitive"
                                  Content="敏感"
                                  Checked="FilterChip_Checked" />
-                </WrapPanel>
-
-                <!-- Pinned-block toggle. Reads as a section header: name, how many rows it holds,
-                     and a chevron that points down while open and right while folded. The choice is
-                     written to settings the moment it changes, so it outlives the process. -->
-                <Button x:Name="PinnedToggle"
-                        Grid.Column="1"
-                        Margin="4,0,0,0"
-                        VerticalAlignment="Top"
-                        Focusable="False"
-                        Cursor="Hand"
-                        Click="PinnedToggle_Click"
-                        ToolTip="收起置顶条目"
-                        AutomationProperties.Name="展开或收起置顶条目">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="ToggleBorder"
-                                    Background="Transparent"
-                                    BorderBrush="Transparent"
-                                    BorderThickness="1"
-                                    CornerRadius="10"
-                                    Padding="7,2">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="ToggleBorder" Property="Background"
-                                            Value="{DynamicResource HoverBrush}" />
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="PinnedLabel"
-                                   Text="置顶"
-                                   FontSize="12.5"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                        <!-- Count of the pinned rows the current filter and search would show, as a
-                             capsule rather than a bare digit so it reads as a quantity at a glance.
-                             Hidden at zero so an empty block does not advertise itself. -->
-                        <Border x:Name="PinnedCountBadge"
-                                MinHeight="16"
-                                Margin="5,0,0,0"
-                                Padding="5,0"
-                                VerticalAlignment="Center"
-                                CornerRadius="8"
-                                BorderThickness="1"
-                                BorderBrush="Transparent"
-                                Background="{DynamicResource PinnedRowBrush}"
-                                Visibility="Collapsed">
-                            <TextBlock x:Name="PinnedCountText"
-                                       FontSize="10.5"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center"
-                                       TextAlignment="Center"
-                                       Foreground="{DynamicResource AccentBrush}" />
-                        </Border>
-                        <TextBlock x:Name="PinnedChevron"
-                                   Text="&#xE70D;"
-                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                   FontSize="10.5"
-                                   Margin="5,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                    </StackPanel>
-                </Button>
-            </Grid>
+                </UniformGrid>
+            </Border>
 
             <!-- Items -->
-            <Grid Grid.Row="2">
+            <Grid Grid.Row="3">
                 <ListBox x:Name="ItemList"
                          Background="Transparent"
                          BorderThickness="0"
@@ -341,42 +385,58 @@
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
-                                        <!-- Row background and the separator rule are siblings, so a
-                                             selected row never paints over the rule. -->
                                         <StackPanel>
-                                            <Border x:Name="RowBorder"
-                                                    MinHeight="62"
-                                                    Background="Transparent"
-                                                    BorderBrush="Transparent"
+                                            <Grid x:Name="PinnedHeader"
+                                                  Margin="12,6,12,4"
+                                                  IsHitTestVisible="False"
+                                                  Visibility="{Binding ShowPinnedHeader, Converter={StaticResource BoolToVisibility}}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Viewbox Width="9" Height="9">
+                                                        <Path Data="M6 2h4l-.7 4 2.2 2.2H8.8L8 14l-.8-5.8H4.5L6.7 6 6 2Z"
+                                                              Fill="Transparent"
+                                                              Stroke="{DynamicResource TextTertiaryBrush}"
+                                                              StrokeThickness="1.1"
+                                                              StrokeLineJoin="Round" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="置顶"
+                                                               Margin="4,0,0,0"
+                                                               FontSize="10.5"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border x:Name="RowCard"
+                                                    MinHeight="44"
+                                                    Margin="0,0,0,5"
+                                                    Background="{DynamicResource RowCardBrush}"
+                                                    BorderBrush="{DynamicResource EdgeBrush}"
                                                     BorderThickness="1"
-                                                    CornerRadius="6"
-                                                    Padding="12,10,10,10">
+                                                    CornerRadius="10"
+                                                    Padding="10,6,8,6">
                                                 <Grid>
                                                     <!-- Shape, not only colour: the row that Enter will
                                                          paste carries a stripe. -->
                                                     <Border x:Name="ActiveStripe"
-                                                            Width="3"
-                                                            Margin="-7,1,0,1"
+                                                            Width="2"
+                                                            Margin="-9,0,0,0"
                                                             HorizontalAlignment="Left"
                                                             VerticalAlignment="Stretch"
                                                             Background="{DynamicResource AccentBrush}"
-                                                            CornerRadius="1.5"
+                                                            CornerRadius="1"
                                                             Visibility="Collapsed" />
                                                     <ContentPresenter VerticalAlignment="Center" />
                                                 </Grid>
                                             </Border>
-                                            <Border Height="1"
-                                                    Margin="12,0,12,0"
-                                                    Background="{DynamicResource DividerBrush}" />
+                                            <Border x:Name="PinnedDivider"
+                                                    Height="1"
+                                                    Margin="12,4,12,4"
+                                                    Background="{DynamicResource EdgeBrush}"
+                                                    Visibility="{Binding ShowPinnedDivider, Converter={StaticResource BoolToVisibility}}" />
                                         </StackPanel>
                                         <ControlTemplate.Triggers>
-                                            <!-- One highlight only: the pointer moves the selection rather
-                                                 than painting a second, differently shaped state beside it.
-                                                 Pinned rows carry a filled pin glyph instead of a tint. -->
                                             <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="RowBorder" Property="Background"
+                                                <Setter TargetName="RowCard" Property="Background"
                                                         Value="{DynamicResource SelectionBrush}" />
-                                                <Setter TargetName="RowBorder" Property="BorderBrush"
+                                                <Setter TargetName="RowCard" Property="BorderBrush"
                                                         Value="{DynamicResource SelectionEdgeBrush}" />
                                                 <Setter TargetName="ActiveStripe" Property="Visibility"
                                                         Value="Visible" />
@@ -397,43 +457,82 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Thumbnail leads the row so image entries are recognisable at a glance.
-                                     Painted as a Border background (not an Image) so the corners round. -->
-                                <Border Grid.Column="0"
-                                        Width="56" Height="38"
-                                        Margin="0,0,10,0"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="4"
-                                        BorderBrush="{DynamicResource EdgeBrush}"
-                                        BorderThickness="1"
-                                        RenderOptions.BitmapScalingMode="HighQuality">
-                                    <Border.Background>
-                                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                    </Border.Background>
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                </Border>
+                                <!-- A fixed icon gutter: thumbnail for images, type badge for the
+                                     rest. Painted as a Border background so the corners round. -->
+                                <Grid Grid.Column="0" Width="34" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Border Width="34" Height="24"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            CornerRadius="4"
+                                            BorderBrush="{DynamicResource EdgeBrush}"
+                                            BorderThickness="1"
+                                            RenderOptions.BitmapScalingMode="HighQuality">
+                                        <Border.Background>
+                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                        </Border.Background>
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
 
-                                <!-- At most two lines, then an ellipsis; no source, time, size or type.
-                                     Named so the tip can measure whether the two lines actually hold
-                                     the whole entry. -->
+                                    <Border Width="22" Height="22"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            CornerRadius="6"
+                                            Visibility="{Binding TypeBadgeVisibility}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Item.IsLink}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource LinkBadgeBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsFile}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource BadgeBackgroundBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding TypeGlyph}"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Item.IsLink}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource LinkGlyphBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsFile}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </Grid>
+
+                                <!-- One line, then an ellipsis; the hover tip carries the full text and
+                                     the trailing time carries the context. -->
                                 <TextBlock x:Name="PreviewText"
                                            Grid.Column="1"
                                            Text="{Binding Preview}"
                                            Visibility="{Binding PreviewVisibility}"
                                            VerticalAlignment="Center"
-                                           TextWrapping="Wrap"
+                                           TextWrapping="NoWrap"
                                            TextTrimming="CharacterEllipsis"
                                            LineHeight="21"
                                            LineStackingStrategy="BlockLineHeight"
-                                           MaxHeight="42">
+                                           MaxHeight="21">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -454,6 +553,12 @@
                                             Orientation="Horizontal"
                                             VerticalAlignment="Center"
                                             Margin="6,0,0,0">
+                                    <TextBlock Text="{Binding RelativeTime}"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+
                                     <Border Padding="5,1"
                                             VerticalAlignment="Center"
                                             CornerRadius="3"
@@ -527,6 +632,13 @@
                                                         <Setter Property="Opacity" Value="1" />
                                                         <Setter Property="IsHitTestVisible" Value="True" />
                                                     </DataTrigger>
+                                                    <!-- Keep the pin action visible on the keyboard-selected card. -->
+                                                    <DataTrigger
+                                                        Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                        Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                        <Setter Property="IsHitTestVisible" Value="True" />
+                                                    </DataTrigger>
                                                     <!-- Last, so it wins: a sensitive row can never be pinned.
                                                          Collapsed (not just transparent) so the badge,
                                                          which does not fade, is not pushed sideways. -->
@@ -553,7 +665,7 @@
 
             <!-- Status -->
             <TextBlock x:Name="StatusText"
-                       Grid.Row="3"
+                       Grid.Row="4"
                        Margin="2,8,2,0"
                        FontSize="11"
                        TextWrapping="Wrap"
@@ -564,7 +676,7 @@
             <!-- Hints: one key cap per binding, generated from the active hotkey table so the
                  row never claims a key that no longer does what it says. -->
             <ItemsControl x:Name="HintsList"
-                          Grid.Row="4"
+                          Grid.Row="5"
                           Margin="0,10,0,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>

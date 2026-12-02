@@ -6,6 +6,12 @@
     <SolidColorBrush x:Key="SurfaceBrush" Color="#1F1F23" />
     <SolidColorBrush x:Key="PanelSurfaceBrush" Color="#CC1C1C20" />
     <SolidColorBrush x:Key="CardBrush" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="RowCardBrush" Color="#27272C" />
+    <SolidColorBrush x:Key="SegmentTrackBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="SegmentSelectedBrush" Color="#3C3C42" />
+    <SolidColorBrush x:Key="SegmentSelectedEdgeBrush" Color="#66FFFFFF" />
+    <SolidColorBrush x:Key="LinkBadgeBrush" Color="#1A5EEAD4" />
+    <SolidColorBrush x:Key="LinkGlyphBrush" Color="#5EEAD4" />
     <SolidColorBrush x:Key="EdgeBrush" Color="#33FFFFFF" />
     <SolidColorBrush x:Key="DividerBrush" Color="#1FFFFFFF" />
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F2F2F5" />

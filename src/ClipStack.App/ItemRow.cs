@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -71,9 +72,25 @@ public sealed class ItemRow
     /// <summary>In-memory entry that never reached the database; the row wears a badge for it.</summary>
     public bool IsSensitive => Item.IsSensitive;
 
+    public bool IsFile => Item.Type == ClipType.File;
+
+    /// <summary>The small leading badge for rows without a thumbnail.</summary>
+    public string TypeGlyph => Item.IsLink ? "↗" : IsFile ? "F" : Item.Type == ClipType.Image ? "I" : "T";
+
+    public Visibility TypeBadgeVisibility => Thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Compact trailing timestamp, e.g. "刚刚", "2 分钟", "昨天".</summary>
+    public string RelativeTime => FormatRelativeTime(Item.LastUsedAtMs);
+
+    /// <summary>First visible pinned row: draws the "置顶" section label.</summary>
+    public bool ShowPinnedHeader { get; init; }
+
+    /// <summary>Last visible pinned row with a flow below it: draws the one-pixel divider.</summary>
+    public bool ShowPinnedDivider { get; init; }
+
     /// <summary>What a screen reader announces instead of the visual template.</summary>
     public string AccessibleName =>
-        IsSensitive ? $"{Preview}，未保存" : Preview;
+        IsSensitive ? $"{Preview}，{RelativeTime}，未保存" : $"{Preview}，{RelativeTime}";
 
     /// <summary>All row kinds now carry a line of text; image rows show their size.</summary>
     public Visibility PreviewVisibility => Visibility.Visible;
@@ -301,6 +318,40 @@ public sealed class ItemRow
 
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return ReadPixelSize(file);
+    }
+
+    private static string FormatRelativeTime(long timestampMs)
+    {
+        var then = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+        var delta = DateTimeOffset.UtcNow - then;
+
+        if (delta < TimeSpan.FromMinutes(1))
+        {
+            return "刚刚";
+        }
+
+        if (delta < TimeSpan.FromHours(1))
+        {
+            return $"{Math.Max(1, (int)delta.TotalMinutes)} 分钟";
+        }
+
+        if (delta < TimeSpan.FromHours(24))
+        {
+            return $"{Math.Max(1, (int)delta.TotalHours)} 小时";
+        }
+
+        var local = then.ToLocalTime();
+        if (local.Date == DateTime.Today.AddDays(-1))
+        {
+            return "昨天";
+        }
+
+        if (delta < TimeSpan.FromDays(7))
+        {
+            return $"{Math.Max(1, (int)delta.TotalDays)} 天";
+        }
+
+        return local.ToString("MM-dd", CultureInfo.InvariantCulture);
     }
 
     private static (string Text, bool Trimmed) BuildPreview(ClipItem item)

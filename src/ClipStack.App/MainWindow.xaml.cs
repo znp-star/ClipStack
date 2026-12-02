@@ -21,10 +21,10 @@ public partial class MainWindow : Window
 {
     private const int MaxRows = 200;
     private const double MinPanelWidth = 320;
-    private const double MinPanelHeight = 240;
+    private const double MinPanelHeight = 320;
 
-    /// <summary>Approximate row height for PageUp/PageDown; matches the row template's MinHeight.</summary>
-    private const double RowHeight = 62;
+    /// <summary>Approximate row height for PageUp/PageDown: 44px card plus its 5px gap.</summary>
+    private const double RowHeight = 50;
 
     /// <summary>Characters the text tip shows before it stops. Pasted logs can be megabytes.</summary>
     private const int TipTextLimit = 4000;
@@ -341,11 +341,12 @@ public partial class MainWindow : Window
             .Concat(sensitive)
             .OrderByDescending(item => item.LastUsedAtMs);
 
-        IEnumerable<ClipItem> visible = _sensitiveOnly
-            ? sensitive
-            : (_pinnedExpanded ? pinned.AsEnumerable() : Enumerable.Empty<ClipItem>())
-                .Concat(flow)
-                .Take(MaxRows);
+        var visible = (_sensitiveOnly
+                ? sensitive
+                : (_pinnedExpanded ? pinned.AsEnumerable() : Enumerable.Empty<ClipItem>())
+                    .Concat(flow))
+            .Take(MaxRows)
+            .ToList();
 
         _pinnedCount = _sensitiveOnly ? 0 : pinned.Count;
         UpdatePinnedToggle();
@@ -354,9 +355,15 @@ public partial class MainWindow : Window
         HideRowTip();
 
         _rows.Clear();
-        foreach (var item in visible)
+        var visiblePinned = visible.Count(item => item.Pinned);
+        for (var i = 0; i < visible.Count; i++)
         {
-            _rows.Add(new ItemRow(item));
+            var item = visible[i];
+            _rows.Add(new ItemRow(item)
+            {
+                ShowPinnedHeader = item.Pinned && i == 0,
+                ShowPinnedDivider = item.Pinned && i == visiblePinned - 1 && visible.Count > visiblePinned,
+            });
         }
 
         EmptyHint.Text = _rows.Count == 0 && !_pinnedExpanded && _pinnedCount > 0
@@ -1130,6 +1137,12 @@ public partial class MainWindow : Window
     {
         SelectRowUnderPointer(e);
 
+        if (!IsInsideCard(e.OriginalSource as DependencyObject))
+        {
+            HideRowTip();
+            return;
+        }
+
         if (ItemsControl.ContainerFromElement(ItemList, e.OriginalSource as DependencyObject) is FrameworkElement container &&
             container.DataContext is ItemRow row)
         {
@@ -1184,8 +1197,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ItemsControl.ContainerFromElement(ItemList, e.OriginalSource as DependencyObject) is ListBoxItem container &&
-            !container.IsSelected)
+        if (IsInsideCard(e.OriginalSource as DependencyObject)
+            && ItemsControl.ContainerFromElement(ItemList, e.OriginalSource as DependencyObject) is ListBoxItem container
+            && !container.IsSelected)
         {
             container.IsSelected = true;
         }
@@ -1453,9 +1467,30 @@ public partial class MainWindow : Window
         return false;
     }
 
+    /// <summary>
+    /// The row template also owns the "置顶" label and the pinned-block divider; clicks there must
+    /// not select or paste the card underneath.
+    /// </summary>
+    private static bool IsInsideCard(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is FrameworkElement { Name: "RowCard" })
+            {
+                return true;
+            }
+
+            node = node is Visual
+                ? VisualTreeHelper.GetParent(node)
+                : LogicalTreeHelper.GetParent(node);
+        }
+
+        return false;
+    }
+
     private void ItemList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is not DependencyObject source || IsInsideButton(source))
+        if (e.OriginalSource is not DependencyObject source || IsInsideButton(source) || !IsInsideCard(source))
         {
             return;
         }
