@@ -168,6 +168,23 @@ public sealed class ItemStoreTests : IDisposable
     }
 
     [Fact]
+    public void CountsGroupTypesAndLinks()
+    {
+        _store.AddOrTouch(ClipPayload.ForText("plain"), 1_000);
+        _store.AddOrTouch(ClipPayload.ForText("https://example.com/docs"), 2_000);
+        _store.AddOrTouch(ClipPayload.ForImage([1, 2, 3]), 3_000);
+        _store.AddOrTouch(ClipPayload.ForFiles([@"C:\one.txt"]), 4_000);
+
+        var counts = _store.CountByCategory();
+
+        Assert.Equal(2, counts.Text);
+        Assert.Equal(1, counts.Links);
+        Assert.Equal(1, counts.Images);
+        Assert.Equal(1, counts.Files);
+        Assert.Equal(4, counts.Total);
+    }
+
+    [Fact]
     public void UpdateTextRewritesContentAndDropsRichFormats()
     {
         var item = _store.AddOrTouch(ClipPayload.ForText("before", html: "<b>before</b>"), 1_000);

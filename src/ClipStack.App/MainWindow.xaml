@@ -21,6 +21,32 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
+        <Style x:Key="FilterTabLabel" TargetType="TextBlock">
+            <Setter Property="Foreground"
+                    Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+        </Style>
+
+        <!-- One shortcut row, shared by the footer and the "more hotkeys" tooltip. -->
+        <DataTemplate x:Key="HotkeyHintTemplate" DataType="{x:Type local:HotkeyHint}">
+            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                <Border Background="{DynamicResource BadgeBackgroundBrush}"
+                        BorderBrush="{DynamicResource EdgeBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="5,1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Keys}"
+                               FontSize="10.5"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </Border>
+                <TextBlock Text="{Binding Label}"
+                           Margin="6,0,0,0"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+        </DataTemplate>
+
         <!-- Segmented filter tab. The selected state is a raised neutral pill (ClipDock-style),
              not the accent tint used for the list selection. -->
         <Style x:Key="FilterChip" TargetType="RadioButton">
@@ -28,7 +54,7 @@
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Margin" Value="0" />
-            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Padding" Value="4,3" />
             <!-- The panel keeps the search box focused; Ctrl+Tab is the keyboard path through
                  filters, so a click must not take the caret away either. -->
             <Setter Property="Focusable" Value="False" />
@@ -322,39 +348,93 @@
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="all"
-                                 Content="全部"
                                  IsChecked="True"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="全部" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterAllCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="FilterText"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="text"
-                                 Content="文本"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="文本" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterTextCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="FilterLink"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="link"
-                                 Content="链接"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="链接" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterLinkCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="FilterImage"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="image"
-                                 Content="图片"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="图片" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterImageCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="FilterFile"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="file"
-                                 Content="文件"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="文件" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterFileCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="FilterSensitive"
                                  Style="{StaticResource FilterChip}"
                                  GroupName="Filter"
                                  Tag="sensitive"
-                                 Content="敏感"
-                                 Checked="FilterChip_Checked" />
+                                 Checked="FilterChip_Checked">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="敏感" Style="{StaticResource FilterTabLabel}" />
+                            <TextBlock x:Name="FilterSensitiveCount"
+                                       Text="0"
+                                       Margin="2,0,0,0"
+                                       FontSize="9"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                 </UniformGrid>
             </Border>
 
@@ -406,12 +486,23 @@
                                             </Grid>
                                             <Border x:Name="RowCard"
                                                     MinHeight="44"
-                                                    Margin="0,0,0,5"
                                                     Background="{DynamicResource RowCardBrush}"
                                                     BorderBrush="{DynamicResource EdgeBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="10"
                                                     Padding="10,6,8,6">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Margin" Value="0,0,0,5" />
+                                                        <Style.Triggers>
+                                                            <!-- The divider supplies the gap below the last pinned
+                                                                 card, so its space above and below stays equal. -->
+                                                            <DataTrigger Binding="{Binding ShowPinnedDivider}" Value="True">
+                                                                <Setter Property="Margin" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
                                                 <Grid>
                                                     <!-- Shape, not only colour: the row that Enter will
                                                          paste carries a stripe. -->
@@ -673,38 +764,58 @@
                        AutomationProperties.LiveSetting="Polite"
                        Visibility="Collapsed" />
 
-            <!-- Hints: one key cap per binding, generated from the active hotkey table so the
-                 row never claims a key that no longer does what it says. -->
-            <ItemsControl x:Name="HintsList"
-                          Grid.Row="5"
-                          Margin="0,10,0,0">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel Orientation="Horizontal" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="{x:Type local:HotkeyHint}">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
-                            <Border Background="{DynamicResource BadgeBackgroundBrush}"
+            <!-- Footer: only the core shortcuts stay visible; the rest open from the "?" tooltip. -->
+            <Grid Grid.Row="5" Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ItemsControl x:Name="HintsList"
+                              Grid.Column="0"
+                              ItemTemplate="{StaticResource HotkeyHintTemplate}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+
+                <Button x:Name="MoreHintsButton"
+                        Grid.Column="1"
+                        Width="18"
+                        Height="18"
+                        Margin="4,0,0,0"
+                        VerticalAlignment="Center"
+                        Focusable="False"
+                        Cursor="Hand"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="更多快捷键"
+                        ToolTipService.InitialShowDelay="200"
+                        ToolTipService.ShowDuration="10000">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="HelpBorder"
+                                    Background="Transparent"
                                     BorderBrush="{DynamicResource EdgeBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="4"
-                                    Padding="5,1"
-                                    VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Keys}"
-                                           FontSize="10.5"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    CornerRadius="9">
+                                <TextBlock Text="?"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
                             </Border>
-                            <TextBlock Text="{Binding Label}"
-                                       Margin="6,0,0,0"
-                                       FontSize="11"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" />
-                        </StackPanel>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="HelpBorder" Property="Background"
+                                            Value="{DynamicResource HoverBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </Grid>
 
             <!-- Row preview. A Popup rather than a ToolTip: the tip has to follow the keyboard
                  selection, update when the pointer moves to another row, and close the moment the

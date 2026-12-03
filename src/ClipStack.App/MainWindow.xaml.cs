@@ -172,17 +172,66 @@ public partial class MainWindow : Window
     {
         string Key(HotkeyAction action) => HotkeyGesture.Format(_hotkeys[action]);
 
-        HintsList.ItemsSource = new[]
+        var select = new HotkeyHint("↑↓", "选择");
+        var paste = new HotkeyHint(Key(HotkeyAction.Paste), "粘贴");
+        var pastePlain = new HotkeyHint(Key(HotkeyAction.PastePlain), "纯文本");
+        var pin = new HotkeyHint(Key(HotkeyAction.Pin), "置顶");
+        var edit = new HotkeyHint(Key(HotkeyAction.Edit), "编辑");
+        var delete = new HotkeyHint(Key(HotkeyAction.Delete), "删除");
+        var filter = new HotkeyHint(Key(HotkeyAction.CycleFilter), "换过滤");
+        var close = new HotkeyHint("Esc", "清空/关闭");
+
+        // Keep the four actions a picker needs in sight; the rest live behind the "?".
+        HintsList.ItemsSource = new[] { select, paste, pin, close };
+        UpdateMoreHints(new[] { pastePlain, edit, delete, filter });
+    }
+
+    /// <summary>Builds the hover tooltip for the shortcuts that did not fit in the footer.</summary>
+    private void UpdateMoreHints(IReadOnlyList<HotkeyHint> hints)
+    {
+        if (hints.Count == 0)
         {
-            new HotkeyHint("↑↓", "选择"),
-            new HotkeyHint(Key(HotkeyAction.Paste), "粘贴"),
-            new HotkeyHint(Key(HotkeyAction.PastePlain), "纯文本"),
-            new HotkeyHint(Key(HotkeyAction.Pin), "置顶"),
-            new HotkeyHint(Key(HotkeyAction.Edit), "编辑"),
-            new HotkeyHint(Key(HotkeyAction.Delete), "删除"),
-            new HotkeyHint(Key(HotkeyAction.CycleFilter), "换过滤"),
-            new HotkeyHint("Esc", "清空/关闭"),
+            MoreHintsButton.Visibility = Visibility.Collapsed;
+            MoreHintsButton.ToolTip = null;
+            return;
+        }
+
+        var list = new ItemsControl
+        {
+            ItemsSource = hints,
+            ItemTemplate = (DataTemplate)FindResource("HotkeyHintTemplate"),
         };
+
+        var title = new TextBlock
+        {
+            Text = "更多快捷键",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 5),
+        };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+
+        var panel = new StackPanel { MinWidth = 150 };
+        panel.Children.Add(title);
+        panel.Children.Add(list);
+
+        var tip = new ToolTip
+        {
+            Placement = PlacementMode.Top,
+            PlacementTarget = MoreHintsButton,
+            HorizontalOffset = -150,
+            VerticalOffset = -6,
+            Padding = new Thickness(10, 8, 10, 8),
+            Content = panel,
+        };
+
+        if (TryFindResource(typeof(ToolTip)) is Style style)
+        {
+            tip.Style = style;
+        }
+
+        MoreHintsButton.ToolTip = tip;
+        MoreHintsButton.Visibility = Visibility.Visible;
     }
 
     /// <summary>Shows the panel and remembers which window should receive the paste.</summary>
@@ -350,6 +399,7 @@ public partial class MainWindow : Window
 
         _pinnedCount = _sensitiveOnly ? 0 : pinned.Count;
         UpdatePinnedToggle();
+        UpdateFilterCounts(now);
 
         // Rebuilding the rows invalidates the container the tip is anchored to.
         HideRowTip();
@@ -755,6 +805,31 @@ public partial class MainWindow : Window
         PinnedLabel.SetResourceReference(
             TextBlock.ForegroundProperty, holdingBack ? "TextPrimaryBrush" : "TextSecondaryBrush");
     }
+
+    /// <summary>
+    /// Totals shown beside each filter tab. They describe the whole history, not the current
+    /// search: a search that narrows the list should not make the tabs look empty.
+    /// </summary>
+    private void UpdateFilterCounts(long now)
+    {
+        var stored = _store.CountByCategory();
+        var sensitive = _queue.Query(null, null, false, now);
+
+        var sensitiveText = sensitive.Count(item => item.Type == ClipType.Text);
+        var sensitiveLinks = sensitive.Count(item => item.IsLink);
+        var sensitiveImages = sensitive.Count(item => item.Type == ClipType.Image);
+        var sensitiveFiles = sensitive.Count(item => item.Type == ClipType.File);
+
+        SetFilterCount(FilterAllCount, stored.Total + sensitive.Count);
+        SetFilterCount(FilterTextCount, stored.Text + sensitiveText);
+        SetFilterCount(FilterLinkCount, stored.Links + sensitiveLinks);
+        SetFilterCount(FilterImageCount, stored.Images + sensitiveImages);
+        SetFilterCount(FilterFileCount, stored.Files + sensitiveFiles);
+        SetFilterCount(FilterSensitiveCount, sensitive.Count);
+    }
+
+    private static void SetFilterCount(TextBlock target, int value) =>
+        target.Text = value > 99 ? "99+" : value.ToString(CultureInfo.CurrentCulture);
 
     /// <summary>
     /// After unpinning, the item drops out of the pinned block and lands somewhere in the time

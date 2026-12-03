@@ -412,6 +412,49 @@ public sealed class ItemStore : IDisposable
         }
     }
 
+    /// <summary>Counts for the filter tabs. Links are a subset of text, not a separate type.</summary>
+    public ItemCounts CountByCategory()
+    {
+        lock (_gate)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT type, is_link, COUNT(*) FROM items GROUP BY type, is_link;";
+            using var reader = command.ExecuteReader();
+
+            var text = 0;
+            var links = 0;
+            var images = 0;
+            var files = 0;
+
+            while (reader.Read())
+            {
+                var type = ClipTypeNames.FromDbValue(reader.GetString(0));
+                var isLink = reader.GetInt64(1) != 0;
+                var count = Convert.ToInt32(reader.GetInt64(2));
+
+                switch (type)
+                {
+                    case ClipType.Text:
+                        text += count;
+                        if (isLink)
+                        {
+                            links += count;
+                        }
+
+                        break;
+                    case ClipType.Image:
+                        images += count;
+                        break;
+                    case ClipType.File:
+                        files += count;
+                        break;
+                }
+            }
+
+            return new ItemCounts(text, links, images, files);
+        }
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -484,4 +527,10 @@ public sealed class ItemStore : IDisposable
             // A locked image file is harmless; it is retried on the next purge.
         }
     }
+}
+
+/// <summary>Per-filter totals used by the segmented tab bar.</summary>
+public readonly record struct ItemCounts(int Text, int Links, int Images, int Files)
+{
+    public int Total => Text + Images + Files;
 }
