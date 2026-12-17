@@ -80,6 +80,111 @@ fn local_app_data() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Where 0.1.1 and earlier kept their data, inside Velopack's install folder.
+pub fn legacy_root_for_local_app_data(local_app_data: &Path) -> PathBuf {
+    local_app_data.join("ClipStack")
+}
+
+/// Moves data out of the old install folder into `ClipStack-data`, once, on the first launch
+/// of a version that no longer writes there.
+///
+/// Returns `None` when there was nothing to move (or the target already holds a database).
+pub fn migrate_legacy_root(local_app_data: &Path) -> Option<Result<String, String>> {
+    migrate(
+        &legacy_root_for_local_app_data(local_app_data),
+        &AppPaths::for_local_app_data(local_app_data).root,
+    )
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left == right
+        || left
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+/// Takes the directories as arguments so the move can be tested against temp folders.
+pub fn migrate(legacy: &Path, target: &Path) -> Option<Result<String, String>> {
+    if same_path(legacy, target) {
+        return None;
+    }
+
+    let database = target.join("clipstack.db");
+    if database.exists() || !legacy.is_dir() {
+        return None;
+    }
+
+    // -wal / -shm travel with the database; a clean shutdown leaves them absent or empty.
+    let Ok(entries) = fs::read_dir(legacy) else {
+        return Some(Err(format!(
+            "Reading legacy data folder {} failed",
+            legacy.display()
+        )));
+    };
+
+    let database_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("clipstack.db"))
+        })
+        .collect();
+
+    if database_files.is_empty() {
+        return None;
+    }
+
+    let result = (|| -> io::Result<()> {
+        fs::create_dir_all(target)?;
+
+        for file in database_files {
+            if let Some(name) = file.file_name() {
+                fs::rename(&file, target.join(name))?;
+            }
+        }
+
+        let settings = legacy.join("settings.json");
+        if settings.is_file() {
+            fs::rename(&settings, target.join("settings.json"))?;
+        }
+
+        for name in ["images", "logs"] {
+            let from = legacy.join(name);
+            if from.is_dir() {
+                fs::rename(&from, target.join(name))?;
+            }
+        }
+
+        // Succeeds only when nothing else holds the folder: true when it stored nothing but
+        // our own data, false for an installed app that keeps its binaries there.
+        if fs::read_dir(legacy)
+            .map(|mut dir| dir.next().is_none())
+            .unwrap_or(false)
+        {
+            let _ = fs::remove_dir(legacy);
+        }
+
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => Some(Ok(format!(
+            "Moved data from {} to {}",
+            legacy.display(),
+            target.display()
+        ))),
+        Err(error) => Some(Err(format!(
+            "Moving data from {} to {} failed: {error}",
+            legacy.display(),
+            target.display()
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +238,104 @@ mod tests {
         assert!(!paths.thumbnails().exists());
 
         fs::remove_dir_all(&root).expect("cleanup temp root");
+    }
+
+    #[test]
+    fn migrate_moves_database_settings_images_and_wal() {
+        let root = temp_root("migrate");
+        let legacy = root.join("legacy");
+        let target = root.join("data");
+        fs::create_dir_all(legacy.join("images")).expect("legacy images");
+        fs::write(legacy.join("clipstack.db"), "db").expect("db");
+        fs::write(legacy.join("clipstack.db-wal"), "wal").expect("wal");
+        fs::write(legacy.join("settings.json"), "{}").expect("settings");
+        fs::write(legacy.join("images").join("a.png"), "png").expect("image");
+
+        let result = migrate(&legacy, &target);
+        assert!(matches!(result, Some(Ok(_))));
+        assert_eq!(
+            fs::read_to_string(target.join("clipstack.db")).unwrap(),
+            "db"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("clipstack.db-wal")).unwrap(),
+            "wal"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("settings.json")).unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("images").join("a.png")).unwrap(),
+            "png"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_removes_a_folder_that_held_only_our_data() {
+        let root = temp_root("migrate-empty");
+        let legacy = root.join("legacy");
+        let target = root.join("data");
+        fs::create_dir_all(&legacy).expect("legacy");
+        fs::write(legacy.join("clipstack.db"), "db").expect("db");
+
+        let _ = migrate(&legacy, &target);
+
+        assert!(!legacy.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_keeps_an_installed_app_in_place() {
+        let root = temp_root("migrate-installed");
+        let legacy = root.join("legacy");
+        let target = root.join("data");
+        fs::create_dir_all(legacy.join("current")).expect("legacy current");
+        fs::write(legacy.join("clipstack.db"), "db").expect("db");
+        fs::write(legacy.join("Update.exe"), "stub").expect("exe");
+
+        let result = migrate(&legacy, &target);
+        assert!(matches!(result, Some(Ok(_))));
+        assert!(target.join("clipstack.db").exists());
+        assert!(legacy.join("current").is_dir());
+        assert!(legacy.join("Update.exe").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_does_nothing_when_target_already_has_a_database() {
+        let root = temp_root("migrate-existing");
+        let legacy = root.join("legacy");
+        let target = root.join("data");
+        fs::create_dir_all(&legacy).expect("legacy");
+        fs::create_dir_all(&target).expect("target");
+        fs::write(legacy.join("clipstack.db"), "old").expect("old");
+        fs::write(target.join("clipstack.db"), "new").expect("new");
+
+        assert!(migrate(&legacy, &target).is_none());
+        assert_eq!(
+            fs::read_to_string(target.join("clipstack.db")).unwrap(),
+            "new"
+        );
+        assert!(legacy.join("clipstack.db").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_does_nothing_without_a_legacy_database() {
+        let root = temp_root("migrate-none");
+        let legacy = root.join("legacy");
+        let target = root.join("data");
+        fs::create_dir_all(legacy.join("logs")).expect("legacy logs");
+        fs::write(legacy.join("settings.json"), "{}").expect("settings");
+
+        assert!(migrate(&legacy, &target).is_none());
+        assert!(!target.exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
