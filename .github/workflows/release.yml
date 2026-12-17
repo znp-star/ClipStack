@@ -1,8 +1,8 @@
 name: Release
 
+# Legacy WPF line frozen at 0.4.x. Production releases use `v*` via rust-release.yml;
+# this workflow is manual-only for legacy hotfixes and must not publish a v* tag on its own.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:

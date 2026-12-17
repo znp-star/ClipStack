@@ -2,11 +2,11 @@ name: Rust Release
 
 on:
   push:
-    tags: ['rust-v*']
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号，形如 1.0.0（不要带 v）'
+        description: 'version without v, e.g. 1.0.0; creates tag v<version>'
         required: true
 
 permissions:
@@ -26,11 +26,16 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = '${{ github.event.inputs.version }}'
-          if ([string]::IsNullOrWhiteSpace($v)) { $v = '${{ github.ref_name }}' -replace '^rust-v', '' }
-          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "版本号必须是 x.y.z，实际是 '$v'" }
-          $tag = '${{ github.ref_name }}'
-          if ($tag -notlike 'rust-v*') { $tag = "rust-v$v" }
+          $v = '${{ github.event.inputs.version }}'.Trim()
+          if ([string]::IsNullOrWhiteSpace($v)) {
+            $v = '${{ github.ref_name }}' -replace '^v', ''
+          } else {
+            $v = $v -replace '^v', ''
+          }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "版本号必须是 x.y.z，实际为 '$v'" }
+          $tag = "v$v"
+          $ref = '${{ github.ref_name }}'
+          if ($ref -like 'v*' -and $ref -ne $tag) { throw "标签 $ref 与版本 $v 不一致" }
           "value=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
@@ -67,17 +72,36 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: ./scripts/pack.ps1 -Version ${{ steps.version.outputs.value }} -Tag ${{ steps.version.outputs.tag }}
 
-      - name: Upload to GitHub Releases
+      # Old WPF clients still poll `releases/latest/download/releases.win.json`. Once v1.0.0
+      # becomes the latest release, the newest release has to carry the frozen Velopack feed
+      # and the packages it points at, otherwise 0.4.x clients lose the manifest or 404.
+      - name: Fetch frozen legacy Velopack feed (0.4.1)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path legacy-feed | Out-Null
+          gh release download v0.4.1 --pattern "releases.win.json" --pattern "*.nupkg" --dir legacy-feed --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the frozen v0.4.1 Velopack feed' }
+          Get-ChildItem legacy-feed -File | Select-Object Name, Length
+
+      - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = '${{ steps.version.outputs.tag }}'
-          $files = Get-ChildItem artifacts/releases -File | ForEach-Object { $_.FullName }
-          $notes = "artifacts/releases/release-notes-${{ steps.version.outputs.value }}.md"
-          $existing = gh release view $tag --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag @files --clobber
-          } else {
-            gh release create $tag @files --title "ClipStack ${{ steps.version.outputs.value }}" --notes-file $notes --prerelease
+          $assetArgs = @()
+          foreach ($file in (Get-ChildItem artifacts/releases -File) + (Get-ChildItem legacy-feed -File)) {
+            $assetArgs += @($file.FullName, "#$($file.Name)")
           }
+          $notes = "artifacts/releases/release-notes-${{ steps.version.outputs.value }}.md"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assetArgs --clobber
+          } else {
+            gh release create $tag @assetArgs --title "ClipStack ${{ steps.version.outputs.value }}" --notes-file $notes --target $env:GITHUB_SHA
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+

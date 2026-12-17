@@ -12,8 +12,7 @@
     SemVer version, e.g. 1.0.0. Must have a non-empty `## <version>` section in CHANGELOG.md.
 
 .PARAMETER Tag
-    Git tag used in the download URL of `latest.json`. Defaults to `rust-v<Version>` while
-    the WPF release workflow still owns plain `v*` tags.
+    Git tag used in the download URL of `latest.json`. Defaults to `v<Version>`.
 
 .EXAMPLE
     ./scripts/pack.ps1 -Version 1.0.0
@@ -37,7 +36,7 @@ $notesFile = Join-Path $root "artifacts\release-notes-$Version.md"
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
     throw "版本号必须是 x.y.z，实际是 '$Version'"
 }
-if (-not $Tag) { $Tag = "rust-v$Version" }
+if (-not $Tag) { $Tag = "v$Version" }
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $notesFile) | Out-Null
 

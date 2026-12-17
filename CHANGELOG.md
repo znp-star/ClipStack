@@ -2,6 +2,15 @@
 
 每个版本一个 `## <版本号>` 段落，`scripts/pack.ps1` 会把对应段落作为 Release 的更新说明；缺失或为空时打包直接失败，避免出现只有版本号的发布。
 
+## 1.0.0 — 2026-12-17
+
+- 重写：桌面端从 .NET 9 / WPF 迁到 Rust + Tauri 2 + React + TypeScript + Vite + Tailwind CSS 4，版本号升至 1.0.0；旧 WPF 0.4.x 冻结保留，方便回退。
+- 兼容：沿用 `%LOCALAPPDATA%\ClipStack-data` 数据目录、SQLite v2 表结构、图片/缩略图缓存与 `settings.json` 字段；首次启动自动迁移旧版目录并安全复制旧数据。
+- 既有功能：Win+V 面板、搜索过滤计数、置顶/折叠、编辑/删除、悬停预览浮层、敏感内容仅内存、9 个可配置快捷键、Mica 主题、开机自启、单实例、日志。
+- 性能：预览窗口按需创建、面板隐藏时销毁并清空列表 DOM；释放构建前端 JS 约 333 KB（gzip 101 KB），NSIS 安装包 3.60 MiB，便携包 4.81 MB。
+- 新体系：原生 Windows 托盘菜单、面板内设置页（保留天数/敏感 TTL/自启/主题/预览开关/快捷键录制与冲突校验）、启动 15 秒静默检查更新与 `latest.json` 自更新（minisign 签名加密钥已配置公钥）。
+- 安装与发布：Rust 版 NSIS 安装目录改为 `%LOCALAPPDATA%\Programs\ClipStack`，与旧 Velopack 安装目录隔离；新增 `rust-ci` 与 `rust-release` 工作流，发布需配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（当前为空密码）。
+
 ## 0.4.1 — 2026-12-03
 
 - 新增：过滤 tabs 显示各分类数量，超过 99 显示 `99+`。
