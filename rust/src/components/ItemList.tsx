@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Pin } from "lucide-react";
 import type { ItemSummary } from "../lib/types";
@@ -42,7 +42,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
     <div className="group" data-item-id={item.id}>
       {item.showPinnedHeader ? (
         <div
-          className="px-1 pt-0.5 pb-1.5 text-[10.5px] font-semibold"
+          className="px-1 pt-1 pb-1 text-[10.5px] font-semibold"
           style={{ color: "var(--text-tertiary)" }}
         >
           置顶
@@ -56,7 +56,9 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
           onHover(event.currentTarget.getBoundingClientRect().top);
         }}
         onClick={onActivate}
-        className="relative flex min-h-[50px] cursor-default items-center gap-2.5 overflow-hidden rounded-[10px] border px-3 py-2"
+        className={`relative flex h-[52px] cursor-default items-center gap-2.5 overflow-hidden rounded-[10px] border px-3 py-2 ${
+          item.showPinnedDivider ? "mb-0" : "mb-[2px]"
+        }`}
         style={{
           background: active ? "var(--selection)" : "var(--row-card)",
           borderColor: active ? "var(--selection-edge)" : "var(--edge)",
@@ -77,7 +79,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
             loading="lazy"
             decoding="async"
             draggable={false}
-            className="h-[38px] w-[56px] shrink-0 rounded-[4px] border object-cover"
+            className="h-[36px] w-[52px] shrink-0 rounded-[4px] border object-cover"
             style={{ borderColor: "var(--edge)", background: "var(--badge-bg)" }}
           />
         ) : (
@@ -141,7 +143,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
       </div>
 
       {item.showPinnedDivider ? (
-        <div className="mx-3 my-1.5 h-px" style={{ background: "var(--divider)" }} />
+        <div className="mx-3 my-[2px] h-px" style={{ background: "var(--divider)" }} />
       ) : null}
     </div>
   );
@@ -173,12 +175,24 @@ export function ItemList({
   onPin,
 }: Props) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const getItemKey = useCallback(
+    (index: number) => items[index]?.id ?? index,
+    [items],
+  );
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 58,
+    getItemKey,
+    estimateSize: () => 54,
     overscan: 6,
   });
+
+  // Collapsing the pinned section removes the header/divider and shifts every index while
+  // keeping the same rows; clear cached index measurements so they are not reused for the
+  // new layout (otherwise the first row keeps the old, taller pinned-row size as a gap).
+  useEffect(() => {
+    virtualizer.measure();
+  }, [items.length, virtualizer]);
 
   // Only keyboard/programmatic selection changes scroll the list; hovering a row selects it
   // without making the list jump under the pointer.
@@ -194,7 +208,7 @@ export function ItemList({
       ref={parentRef}
       onScroll={onScrollActivity}
       onMouseLeave={onLeaveList}
-      className="mt-2 min-h-0 flex-1 overflow-y-auto px-3 pb-2"
+      className="mt-1.5 min-h-0 flex-1 overflow-y-auto px-3 pb-2"
       role="listbox"
       aria-label="剪贴板历史"
     >
@@ -214,7 +228,6 @@ export function ItemList({
                 key={item.id}
                 data-index={virtualRow.index}
                 ref={virtualizer.measureElement}
-                className="pb-1.5"
                 style={{
                   position: "absolute",
                   top: 0,
