@@ -69,6 +69,35 @@ export function Panel({ appearance, settings }: Props) {
   const pointerArmedRef = useRef(false);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const lastScrollRef = useRef(0);
+  const tipIdRef = useRef<number | null>(null);
+  const tipTimerRef = useRef<number | null>(null);
+  const tipPendingIdRef = useRef<number | null>(null);
+  const lastTipKeyRef = useRef<string | null>(null);
+  const tipNeedsRef = useRef<Map<number, boolean>>(new Map());
+  const hideTipRef = useRef<() => void>(() => {});
+
+  const clearTipTimer = useCallback(() => {
+    if (tipTimerRef.current !== null) {
+      window.clearTimeout(tipTimerRef.current);
+      tipTimerRef.current = null;
+    }
+    tipPendingIdRef.current = null;
+  }, []);
+
+  const resetTipState = useCallback(() => {
+    clearTipTimer();
+    tipIdRef.current = null;
+    lastTipKeyRef.current = null;
+  }, [clearTipTimer]);
+
+  const hideTip = useCallback(() => {
+    const hadTip = tipIdRef.current !== null;
+    resetTipState();
+    if (hadTip) {
+      void api.hidePreviewTip().catch(() => {});
+    }
+  }, [resetTipState]);
+  hideTipRef.current = hideTip;
 
   const [query, setQueryState] = useState("");
   const queryRef = useRef("");
@@ -109,6 +138,7 @@ export function Panel({ appearance, settings }: Props) {
 
         const previousItem = snapshotRef.current?.items[activeIndexRef.current] ?? null;
         applySnapshot(next);
+        hideTipRef.current();
 
         let nextIndex = 0;
         const items = next.items;
@@ -158,15 +188,19 @@ export function Panel({ appearance, settings }: Props) {
     return snap.items[activeIndexRef.current] ?? null;
   }, []);
 
-  const setSelection = useCallback((index: number, scroll: boolean) => {
-    const items = snapshotRef.current?.items ?? [];
-    if (items.length === 0) return;
-    const clamped = Math.min(Math.max(index, 0), items.length - 1);
-    if (clamped === activeIndexRef.current && !scroll) return;
-    activeIndexRef.current = clamped;
-    setActiveIndexState(clamped);
-    if (scroll) setScrollTick((tick) => tick + 1);
-  }, []);
+  const setSelection = useCallback(
+    (index: number, scroll: boolean) => {
+      const items = snapshotRef.current?.items ?? [];
+      if (items.length === 0) return;
+      const clamped = Math.min(Math.max(index, 0), items.length - 1);
+      if (clamped === activeIndexRef.current && !scroll) return;
+      activeIndexRef.current = clamped;
+      setActiveIndexState(clamped);
+      if (scroll) setScrollTick((tick) => tick + 1);
+      hideTip();
+    },
+    [hideTip],
+  );
 
   // The panel pops open under the pointer, so the row under the cursor must not steal the
   // remembered landing row until the hand actually moves at least 4 DIP.
@@ -188,9 +222,57 @@ export function Panel({ appearance, settings }: Props) {
     }
   }, []);
 
-  const hoverSelection = useCallback(
-    (index: number) => {
-      if (index === activeIndexRef.current) return;
+  const needsTip = useCallback(
+    (item: ItemSummary): boolean => {
+      if (!settings.showPreviewTip) return false;
+      const measured = tipNeedsRef.current.get(item.id);
+      if (measured !== undefined) return measured;
+      return item.thumbUrl !== null || item.isPreviewTrimmed || item.preview.length > 30;
+    },
+    [settings.showPreviewTip],
+  );
+
+  const showTipNow = useCallback(
+    (item: ItemSummary, anchorY: number) => {
+      if (!settings.showPreviewTip) {
+        hideTip();
+        return;
+      }
+      const key = `${item.id}:${Math.round(anchorY)}`;
+      if (tipIdRef.current === item.id && lastTipKeyRef.current === key) return;
+      tipIdRef.current = item.id;
+      lastTipKeyRef.current = key;
+      void api.showPreviewTip(item.id, anchorY).catch(() => {});
+    },
+    [settings.showPreviewTip, hideTip],
+  );
+
+  const scheduleHoverTip = useCallback(
+    (item: ItemSummary, anchorY: number) => {
+      if (!settings.showPreviewTip) {
+        hideTip();
+        return;
+      }
+      if (!needsTip(item)) {
+        hideTip();
+        return;
+      }
+      if (tipIdRef.current === item.id && tipTimerRef.current === null) return;
+      if (tipPendingIdRef.current === item.id && tipTimerRef.current !== null) return;
+
+      clearTipTimer();
+      tipPendingIdRef.current = item.id;
+      tipTimerRef.current = window.setTimeout(() => {
+        tipTimerRef.current = null;
+        tipPendingIdRef.current = null;
+        showTipNow(item, anchorY);
+      }, 280);
+    },
+    [clearTipTimer, hideTip, needsTip, settings.showPreviewTip, showTipNow],
+  );
+
+  const handleRowHover = useCallback(
+    (index: number, anchorY: number) => {
       if (!pointerArmedRef.current) {
         const last = lastPointerRef.current;
         const anchor = pointerAnchorRef.current;
@@ -200,12 +282,56 @@ export function Panel({ appearance, settings }: Props) {
         }
         pointerArmedRef.current = true;
       }
-      // Scrolling drags rows under a stationary pointer; selection must not chase the wheel.
+      // Scrolling drags rows under a stationary pointer; neither selection nor a tip chases it.
       if (performance.now() - lastScrollRef.current < 150) return;
-      setSelection(index, false);
+
+      const item = snapshotRef.current?.items[index];
+      if (!item) return;
+
+      if (index !== activeIndexRef.current) {
+        activeIndexRef.current = index;
+        setActiveIndexState(index);
+        hideTip();
+      }
+      scheduleHoverTip(item, anchorY);
     },
-    [setSelection],
+    [hideTip, scheduleHoverTip],
   );
+
+  const handleTipNeed = useCallback((id: number, needs: boolean) => {
+    tipNeedsRef.current.set(id, needs);
+  }, []);
+
+  const updateTipForSelection = useCallback(() => {
+    if (!settings.showPreviewTip) {
+      hideTip();
+      return;
+    }
+    const item = currentItem();
+    if (!item || !needsTip(item)) {
+      hideTip();
+      return;
+    }
+
+    // Let the scroll into view and row layout settle before reading the row's position. A
+    // newly selected row may still be mounting after `scrollToIndex`, so retry a few frames.
+    let attempts = 0;
+    const attempt = () => {
+      const snap = snapshotRef.current;
+      const current = snap?.items[activeIndexRef.current];
+      if (!current || current.id !== item.id) return;
+      const element = document.querySelector<HTMLElement>(`[data-item-id="${item.id}"]`);
+      if (!element) {
+        attempts += 1;
+        if (attempts < 10) requestAnimationFrame(attempt);
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      clearTipTimer();
+      showTipNow(current, rect.top);
+    };
+    requestAnimationFrame(attempt);
+  }, [clearTipTimer, currentItem, hideTip, needsTip, settings.showPreviewTip, showTipNow]);
 
   const flushPendingSearch = useCallback(async () => {
     if (debounceRef.current === null) return;
@@ -287,8 +413,9 @@ export function Panel({ appearance, settings }: Props) {
       const items = snapshotRef.current?.items ?? [];
       if (items.length === 0) return;
       setSelection(activeIndexRef.current + delta, true);
+      updateTipForSelection();
     },
-    [flushPendingSearch, setSelection],
+    [flushPendingSearch, setSelection, updateTipForSelection],
   );
 
   const movePage = useCallback(
@@ -298,11 +425,13 @@ export function Panel({ appearance, settings }: Props) {
       if (items.length === 0) return;
       if (activeIndexRef.current < 0) {
         setSelection(0, true);
+        updateTipForSelection();
         return;
       }
       setSelection(activeIndexRef.current + direction * PAGE_ROWS, true);
+      updateTipForSelection();
     },
-    [flushPendingSearch, setSelection],
+    [flushPendingSearch, setSelection, updateTipForSelection],
   );
 
   const moveToBoundary = useCallback(
@@ -311,8 +440,9 @@ export function Panel({ appearance, settings }: Props) {
       const items = snapshotRef.current?.items ?? [];
       if (items.length === 0) return;
       setSelection(end ? items.length - 1 : 0, true);
+      updateTipForSelection();
     },
-    [flushPendingSearch, setSelection],
+    [flushPendingSearch, setSelection, updateTipForSelection],
   );
 
   const pasteSelected = useCallback(
@@ -416,6 +546,7 @@ export function Panel({ appearance, settings }: Props) {
     const item = currentItem();
     if (!item) return;
 
+    hideTip();
     if (item.isSensitive) {
       setStatus({ message: "敏感内容只留在内存里，不能编辑", warning: true });
       return;
@@ -431,7 +562,7 @@ export function Panel({ appearance, settings }: Props) {
     } catch (error) {
       setStatus({ message: friendlyError(error), warning: true });
     }
-  }, [currentItem, flushPendingSearch]);
+  }, [currentItem, flushPendingSearch, hideTip]);
 
   const saveEdit = useCallback(
     async (id: number, text: string) => {
@@ -508,6 +639,7 @@ export function Panel({ appearance, settings }: Props) {
       composingRef.current = false;
       lastPointerRef.current = null;
       lastScrollRef.current = 0;
+      resetTipState();
       void resetPointerAnchor();
       setQuery("");
       setFilter("all");
@@ -518,14 +650,21 @@ export function Panel({ appearance, settings }: Props) {
       void loadSnapshot("", "all", { mode: "top" });
       requestAnimationFrame(() => inputRef.current?.focus());
     });
+    const offHidden = listen("panel://hidden", () => {
+      resetTipState();
+      setEditState(null);
+      setConfirmOpen(false);
+      setMoreHintsOpen(false);
+    });
 
     return () => {
       cancelled = true;
       window.removeEventListener("mousemove", onMouseMove);
       void offChanged.then((unlisten) => unlisten());
       void offShown.then((unlisten) => unlisten());
+      void offHidden.then((unlisten) => unlisten());
     };
-  }, [loadSnapshot, resetPointerAnchor, setFilter, setQuery]);
+  }, [loadSnapshot, resetPointerAnchor, resetTipState, setFilter, setQuery]);
 
   // Keyboard handling. Input method composition is left untouched so confirming Chinese
   // candidates with Enter never pastes a row.
@@ -711,10 +850,13 @@ export function Panel({ appearance, settings }: Props) {
         activeIndex={activeIndex}
         scrollTick={scrollTick}
         emptyHint={emptyHint}
-        onSelectIndex={hoverSelection}
+        onSelectIndex={handleRowHover}
         onScrollActivity={() => {
           lastScrollRef.current = performance.now();
+          hideTip();
         }}
+        onLeaveList={hideTip}
+        onTipNeed={handleTipNeed}
         onActivate={(index) => {
           setSelection(index, false);
           void pasteSelected(false);

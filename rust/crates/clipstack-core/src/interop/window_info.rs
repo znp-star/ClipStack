@@ -11,12 +11,36 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SetForegroundWindow, ShowWindow,
 };
 
 pub type WindowHandle = isize;
 pub const NO_WINDOW: WindowHandle = 0;
+
+/// Makes a transparent helper window a click-through, non-activating overlay: showing it for
+/// the hover preview must never steal focus from the panel or intercept the pointer.
+pub fn make_non_activating_overlay(handle: WindowHandle) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TRANSPARENT,
+    };
+
+    if handle == NO_WINDOW {
+        return;
+    }
+
+    let hwnd = as_hwnd(handle);
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let overlay = style
+            | WS_EX_NOACTIVATE as isize
+            | WS_EX_TOOLWINDOW as isize
+            | WS_EX_TRANSPARENT as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, overlay);
+    }
+}
 
 fn as_hwnd(handle: WindowHandle) -> *mut c_void {
     handle as *mut c_void
@@ -161,6 +185,52 @@ pub fn can_query_process(handle: WindowHandle) -> bool {
 
 /// Brings a window to the foreground, including the thread-input fallback used by the WPF
 /// build for cases where Windows refuses a plain `SetForegroundWindow`.
+/// Shows an overlay window without activating it or stealing foreground focus.
+pub fn show_overlay_no_activate(handle: WindowHandle) {
+    if handle != NO_WINDOW {
+        unsafe {
+            ShowWindow(as_hwnd(handle), SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+pub fn hide_overlay(handle: WindowHandle) {
+    if handle != NO_WINDOW {
+        unsafe {
+            ShowWindow(as_hwnd(handle), SW_HIDE);
+        }
+    }
+}
+
+pub fn is_window_visible(handle: WindowHandle) -> bool {
+    handle != NO_WINDOW && unsafe { IsWindowVisible(as_hwnd(handle)) != 0 }
+}
+
+/// Native window rectangle `(left, top, width, height)` in physical pixels, including the
+/// invisible DWM resize borders that Tauri's logical outer size leaves out.
+pub fn window_rect(handle: WindowHandle) -> Option<(i32, i32, u32, u32)> {
+    if handle == NO_WINDOW {
+        return None;
+    }
+
+    let mut rect = windows_sys::Win32::Foundation::RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(as_hwnd(handle), &mut rect) } == 0 {
+        return None;
+    }
+
+    Some((
+        rect.left,
+        rect.top,
+        (rect.right - rect.left).max(0) as u32,
+        (rect.bottom - rect.top).max(0) as u32,
+    ))
+}
+
 pub fn force_foreground(handle: WindowHandle) {
     if handle == NO_WINDOW {
         return;

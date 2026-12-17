@@ -58,6 +58,28 @@ describe("hotkey parsing and matching", () => {
     expect(matchesHotkey(keyEvent({ key: "F3", code: "F3" }), f2)).toBe(false);
   });
 
+  it("matches the full named-key table and punctuation codes", () => {
+    const cases: Array<[string, string, string]> = [
+      ["PageUp", "PageUp", "PageUp"],
+      ["Backspace", "Backspace", "Backspace"],
+      ["Delete", "Delete", "Delete"],
+      ["Space", " ", "Space"],
+      ["Semicolon", ";", "Semicolon"],
+      ["Plus", "=", "Equal"],
+      ["Tilde", "`", "Backquote"],
+      ["LBracket", "[", "BracketLeft"],
+      ["Quote", "'", "Quote"],
+    ];
+    for (const [settingName, key, code] of cases) {
+      const parsed = parseHotkey(settingName);
+      expect(parsed, settingName).not.toBeNull();
+      expect(
+        matchesHotkey(keyEvent({ key, code }), parsed),
+        settingName,
+      ).toBe(true);
+    }
+  });
+
   it("does not match when parsed is null", () => {
     expect(matchesHotkey(keyEvent({ key: "a", code: "KeyA" }), null)).toBe(false);
   });

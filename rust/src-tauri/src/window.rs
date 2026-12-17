@@ -1,12 +1,26 @@
-//! Panel visibility, focus restoration and DWM theme application.
+//! Panel visibility, focus restoration, hover-preview placement and DWM theme application.
 
 use std::sync::atomic::Ordering;
 
+use clipstack_core::interop::monitors;
 use clipstack_core::interop::{FocusRestore, NO_WINDOW, WindowHandle, dwm, window_info};
-use tauri::{AppHandle, Emitter, Manager, Theme, WebviewWindow, Window, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewWindow, Window,
+    WindowEvent,
+};
 
 use crate::dto::Appearance;
-use crate::state::{AppState, PasteTarget};
+use crate::state::{AppState, PasteTarget, PreviewState};
+
+const PREVIEW_WINDOW: &str = "preview";
+const PREVIEW_PADDING: f64 = 8.0;
+const PREVIEW_GAP: f64 = 8.0;
+const PREVIEW_MAX_WIDTH: f64 = 520.0;
+const PREVIEW_MIN_WIDTH: f64 = 240.0;
+/// Maximum height of the card itself (text cap 440 + border and 4px padding on both sides).
+const PREVIEW_MAX_CARD_HEIGHT: f64 = 450.0;
+/// Border (1px) + 4px padding on both sides around the tip content.
+const PREVIEW_CARD_CHROME: f64 = 10.0;
 
 pub fn raw_hwnd(window: &WebviewWindow) -> Result<isize, String> {
     window
@@ -78,6 +92,7 @@ pub fn show_panel(app: &AppHandle) {
         return;
     };
     let state = app.state::<AppState>();
+    clear_preview(app, &state);
     let target = resolve_paste_target(&state);
     save_target(&state, target);
     show_window(&window, app);
@@ -99,11 +114,37 @@ pub fn show_panel_after_failure(app: &AppHandle) {
     }
 }
 
+pub fn hide_preview_window(app: &AppHandle) {
+    if let Some(preview) = app.get_webview_window(PREVIEW_WINDOW)
+        && let Ok(hwnd) = raw_hwnd(&preview)
+    {
+        window_info::hide_overlay(hwnd);
+    }
+}
+
+fn clear_preview(app: &AppHandle, state: &AppState) {
+    if let Ok(mut slot) = state.preview.lock() {
+        *slot = None;
+    }
+    hide_preview_window(app);
+    let _ = app.emit_to(PREVIEW_WINDOW, "preview://hide", ());
+}
+
+/// Hides the panel and the hover preview together; used by every path that dismisses the panel.
+pub fn hide_panel_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        clear_preview(app, &state);
+    } else {
+        hide_preview_window(app);
+    }
+    let _ = app.emit("panel://hidden", ());
+}
+
 pub fn hide_panel(app: &AppHandle, return_focus: bool) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    let _ = window.hide();
+    hide_panel_window(app);
 
     if return_focus {
         let state = app.state::<AppState>();
@@ -120,6 +161,20 @@ pub fn hide_panel(app: &AppHandle, return_focus: bool) {
     }
 }
 
+pub fn hide_preview_tip(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        clear_preview(app, &state);
+    } else {
+        hide_preview_window(app);
+    }
+}
+
+/// Makes the preview window visible beside the panel at the row anchor with a provisional
+/// card size; the card measures its content and calls `place_preview` to fit exactly.
+pub fn show_preview_window(app: &AppHandle, preview: &PreviewState) -> Result<(), String> {
+    place_preview_window(app, preview, 160.0, 44.0)
+}
+
 pub fn toggle_panel(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -131,8 +186,112 @@ pub fn toggle_panel(app: &AppHandle) {
     }
 }
 
+/// Chooses which side of the panel has room for the preview and the maximum card width.
+pub fn preview_hint(app: &AppHandle) -> Option<(&'static str, f64)> {
+    let main = app.get_webview_window("main")?;
+    let hwnd = raw_hwnd(&main).ok()?;
+    let monitor = monitors::for_window(hwnd);
+    let scale = main
+        .scale_factor()
+        .ok()
+        .filter(|value| *value > 0.0)
+        .unwrap_or(f64::from(monitor.dpi) / 96.0);
+    let (left, _, width, _) = window_info::window_rect(hwnd)?;
+
+    let gap = PREVIEW_GAP * scale;
+    let right_room = (f64::from(monitor.work_x) + f64::from(monitor.work_width)
+        - f64::from(left)
+        - f64::from(width)
+        - gap)
+        / scale;
+    let left_room = (f64::from(left) - f64::from(monitor.work_x) - gap) / scale;
+
+    // Right first: it is the side the list reads towards. The left side only wins when the
+    // right one is too narrow to be worth it, because flipping sides on a near-tie looks random.
+    let use_right = right_room >= 300.0 || right_room >= left_room;
+    let room = if use_right { right_room } else { left_room };
+    let max_width = room.clamp(PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH);
+    Some((if use_right { "right" } else { "left" }, max_width))
+}
+
+/// Sizes and places the preview card next to the panel and shows the overlay window.
+pub fn place_preview_window(
+    app: &AppHandle,
+    preview_state: &PreviewState,
+    card_width: f64,
+    card_height: f64,
+) -> Result<(), String> {
+    let preview = app
+        .get_webview_window(PREVIEW_WINDOW)
+        .ok_or_else(|| "preview window is missing".to_string())?;
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is missing".to_string())?;
+    let hwnd = raw_hwnd(&main)?;
+    let monitor = monitors::for_window(hwnd);
+    let scale = main
+        .scale_factor()
+        .ok()
+        .filter(|value| *value > 0.0)
+        .unwrap_or(f64::from(monitor.dpi) / 96.0);
+    let (panel_left, panel_top, panel_width, _panel_height) = window_info::window_rect(hwnd)
+        .ok_or_else(|| "panel window rect unavailable".to_string())?;
+
+    let card_width = card_width.clamp(160.0, preview_state.max_width + PREVIEW_CARD_CHROME);
+    let card_height = card_height.clamp(32.0, PREVIEW_MAX_CARD_HEIGHT);
+
+    let padding = PREVIEW_PADDING * scale;
+    let window_width = (card_width + PREVIEW_PADDING * 2.0) * scale;
+    let window_height = (card_height + PREVIEW_PADDING * 2.0) * scale;
+
+    let raw_x = if preview_state.side == "right" {
+        f64::from(panel_left) + f64::from(panel_width)
+    } else {
+        f64::from(panel_left) - window_width
+    };
+
+    // Card top hugs the anchor row, offset 8 DIP above like the WPF Popup.
+    let raw_card_top = f64::from(panel_top) + preview_state.anchor_y * scale - 8.0 * scale;
+    let min_card_top = f64::from(monitor.work_y) + 4.0 * scale;
+    let max_card_top =
+        f64::from(monitor.work_y + monitor.work_height) - 4.0 * scale - card_height * scale;
+    let card_top = raw_card_top.clamp(
+        min_card_top.min(max_card_top),
+        max_card_top.max(min_card_top),
+    );
+    let raw_y = card_top - padding;
+
+    let min_x = f64::from(monitor.work_x) + 4.0 * scale;
+    let max_x = f64::from(monitor.work_x + monitor.work_width) - window_width - 4.0 * scale;
+    let x = raw_x.clamp(min_x.min(max_x), max_x.max(min_x));
+
+    preview
+        .set_size(PhysicalSize::new(
+            window_width.round().max(1.0) as u32,
+            window_height.round().max(1.0) as u32,
+        ))
+        .map_err(|error| error.to_string())?;
+    preview
+        .set_position(PhysicalPosition::new(
+            x.round() as i32,
+            raw_y.round() as i32,
+        ))
+        .map_err(|error| error.to_string())?;
+    let preview_hwnd = raw_hwnd(&preview)?;
+    if !window_info::is_window_visible(preview_hwnd) {
+        // Show through Win32 directly with SW_SHOWNOACTIVATE (plus NOACTIVATE/TRANSPARENT
+        // ex-styles) so the overlay never activates or takes foreground from the panel.
+        window_info::make_non_activating_overlay(preview_hwnd);
+        window_info::show_overlay_no_activate(preview_hwnd);
+    }
+    Ok(())
+}
+
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
+    if window.label() != "main" {
+        return;
+    }
     match event {
         WindowEvent::Focused(false) => {
             // A freshly shown window can report focus loss before activation settles; re-check
@@ -146,12 +305,26 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                         return;
                     };
                     let state = inner.state::<AppState>();
-                    if state.suppress_deactivate.load(Ordering::Acquire) {
+                    if state.suppress_deactivate.load(Ordering::Acquire) || state.dev_keep_visible {
                         return;
                     }
                     if window.is_visible().unwrap_or(false) && !window.is_focused().unwrap_or(false)
                     {
-                        let _ = window.hide();
+                        let preview = inner
+                            .get_webview_window("preview")
+                            .and_then(|preview| raw_hwnd(&preview).ok());
+                        // Our own overlay must never make the panel disappear: if the preview
+                        // somehow took the foreground, hand it back to the panel instead.
+                        if let Some(preview_hwnd) = preview
+                            && window_info::is_window_visible(preview_hwnd)
+                            && window_info::get_foreground() == preview_hwnd
+                        {
+                            if let Ok(main_hwnd) = raw_hwnd(&window) {
+                                window_info::force_foreground(main_hwnd);
+                            }
+                            return;
+                        }
+                        hide_panel_window(&inner);
                     }
                 });
             });
@@ -173,7 +346,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } => {
             // Closing the panel hides it; quitting goes through the tray/app exit.
             api.prevent_close();
-            let _ = window.hide();
+            hide_panel_window(app);
         }
         _ => {}
     }

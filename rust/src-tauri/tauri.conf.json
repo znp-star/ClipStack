@@ -26,6 +26,21 @@
         "skipTaskbar": true,
         "alwaysOnTop": true,
         "dragDropEnabled": false
+      },
+      {
+        "label": "preview",
+        "title": "ClipStack Preview",
+        "width": 360,
+        "height": 200,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "focus": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

@@ -64,6 +64,13 @@ pub struct SettingsDto {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PreviewHintDto {
+    pub id: i64,
+    pub max_width: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreviewDto {
     pub text: Option<String>,
     /// Base64 PNG for sensitive images only; never fetched through a URL or cached on disk.

@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use clipstack_core::clipboard::ClipboardMonitor;
+use clipstack_core::interop::window_info::make_non_activating_overlay;
 use clipstack_core::interop::{GlobalHotkey, SingleInstance, SingleInstanceOutcome, autostart};
 use clipstack_core::logging;
 use clipstack_core::models::ClipPayload;
@@ -93,6 +94,11 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
     let main_window = app
         .get_webview_window("main")
         .expect("main window is declared in tauri.conf.json");
+    if let Some(preview) = app.get_webview_window("preview")
+        && let Ok(hwnd) = window::raw_hwnd(&preview)
+    {
+        make_non_activating_overlay(hwnd);
+    }
     let theme_preference = state
         .settings
         .lock()
@@ -294,6 +300,10 @@ pub fn run() {
             commands::set_paused,
             commands::hide_panel,
             commands::show_panel,
+            commands::get_active_preview,
+            commands::show_preview_tip,
+            commands::place_preview,
+            commands::hide_preview_tip,
         ])
         .on_window_event(window::on_window_event)
         .setup(move |app| {

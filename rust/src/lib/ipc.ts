@@ -30,4 +30,11 @@ export const api = {
   hidePanel: (returnFocus = false) =>
     invoke<void>("hide_panel", { returnFocus }),
   showPanel: () => invoke<void>("show_panel"),
+  showPreviewTip: (id: number, anchorY: number) =>
+    invoke<void>("show_preview_tip", { id, anchorY }),
+  hidePreviewTip: () => invoke<void>("hide_preview_tip"),
+  placePreview: (id: number, width: number, height: number) =>
+    invoke<void>("place_preview", { id, width, height }),
+  getActivePreview: () =>
+    invoke<{ id: number; maxWidth: number } | null>("get_active_preview"),
 };

@@ -9,13 +9,14 @@ use clipstack_core::images;
 use clipstack_core::interop::{self, PasteOutcome};
 use clipstack_core::logging;
 use clipstack_core::models::{ClipItem, ClipPayload, ClipType};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::dto::{
-    Appearance, CountsDto, ItemSummary, PasteResultDto, PreviewDto, SettingsDto, SnapshotDto,
+    Appearance, CountsDto, ItemSummary, PasteResultDto, PreviewDto, PreviewHintDto, SettingsDto,
+    SnapshotDto,
 };
 use crate::preview;
-use crate::state::{AppState, MAX_ROWS, PROTOCOL_BASE, now_ms};
+use crate::state::{AppState, MAX_ROWS, PROTOCOL_BASE, PreviewState, now_ms};
 use crate::window;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -284,7 +285,11 @@ fn get_item_by_id(state: &AppState, id: i64) -> Result<Option<ClipItem>, String>
 }
 
 #[tauri::command]
-pub fn get_item_preview(state: State<'_, AppState>, id: i64) -> Result<PreviewDto, String> {
+pub fn get_item_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<PreviewDto, String> {
     let item = get_item_by_id(&state, id)?.ok_or_else(|| "这条记录已经不存在了".to_string())?;
 
     if item.clip_type == ClipType::Image {
@@ -311,14 +316,18 @@ pub fn get_item_preview(state: State<'_, AppState>, id: i64) -> Result<PreviewDt
         });
     }
 
-    if item.clip_type == ClipType::File && preview::single_image_file(&item).is_some() {
-        return Ok(PreviewDto {
-            text: None,
-            image_base64: None,
-            image_url: preview_url(&item),
-        });
+    if item.clip_type == ClipType::File {
+        // A single image file shows its pixels; every other file row shows its path list.
+        if preview::single_image_file(&item).is_some() {
+            return Ok(PreviewDto {
+                text: None,
+                image_base64: None,
+                image_url: preview_url(&item),
+            });
+        }
     }
 
+    let _ = app;
     Ok(PreviewDto {
         text: preview::clip_tip_text(item.text.as_deref()),
         image_base64: None,
@@ -379,9 +388,7 @@ pub fn paste_item(
     }
 
     // Hide the panel before handing the foreground back to the target.
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
+    window::hide_panel_window(&app);
 
     let (target, focus) = {
         let mut slot = state
@@ -538,4 +545,94 @@ pub fn show_panel(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn get_hotkey_labels(state: State<'_, AppState>) -> BTreeMap<String, String> {
     state.hotkey_strings()
+}
+
+/// The preview currently requested, so a just-loaded preview window can catch up.
+#[tauri::command]
+pub fn get_active_preview(state: State<'_, AppState>) -> Option<PreviewHintDto> {
+    state.preview.lock().ok().and_then(|slot| {
+        slot.as_ref().map(|preview| PreviewHintDto {
+            id: preview.id,
+            max_width: preview.max_width,
+        })
+    })
+}
+
+/// Asks the hover preview window to load an item and place itself beside the panel.
+#[tauri::command]
+pub fn show_preview_tip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    anchor_y: f64,
+) -> Result<(), String> {
+    let Some((side, max_width)) = window::preview_hint(&app) else {
+        return Ok(());
+    };
+
+    // Tauri delivers events to a hidden webview reliably only once it is shown, so unhide
+    // the card at its final row-anchored position before emitting the content request. The
+    // card measures itself and calls `place_preview` to fit its content.
+    let preview = PreviewState {
+        id,
+        anchor_y,
+        side,
+        max_width,
+    };
+    {
+        let mut slot = state
+            .preview
+            .lock()
+            .map_err(|_| "预览状态不可用".to_string())?;
+        *slot = Some(preview.clone());
+    }
+
+    window::show_preview_window(&app, &preview)?;
+
+    // The preview webview may still be booting when the first tip arrives; emit as usual and
+    // tell it a request is active so it can catch up after its listener is attached.
+    let _ = app.emit_to(
+        "preview",
+        "preview://idle",
+        serde_json::json!({ "active": id }),
+    );
+    let _ = app.emit_to(
+        "preview",
+        "preview://show",
+        serde_json::json!({
+            "id": id,
+            "maxWidth": max_width,
+            "anchorY": anchor_y,
+            "side": side,
+        }),
+    );
+    Ok(())
+}
+
+/// Sizes and positions the preview card once the preview window has measured its content.
+#[tauri::command]
+pub fn place_preview(
+    app: AppHandle,
+    window_: State<'_, AppState>,
+    id: i64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let current = window_
+        .preview
+        .lock()
+        .map_err(|_| "预览状态不可用".to_string())?
+        .clone();
+
+    let Some(current) = current.filter(|preview| preview.id == id) else {
+        return Ok(());
+    };
+
+    window::place_preview_window(&app, &current, width, height)
+}
+
+#[tauri::command]
+pub fn hide_preview_tip(app: AppHandle) -> Result<(), String> {
+    window::hide_preview_tip(&app);
+    Ok(())
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Pin } from "lucide-react";
 import type { ItemSummary } from "../lib/types";
@@ -7,8 +7,9 @@ type RowProps = {
   item: ItemSummary;
   active: boolean;
   onActivate: () => void;
-  onHover: () => void;
+  onHover: (anchorY: number) => void;
   onPin: () => void;
+  onTipNeed: (id: number, needs: boolean) => void;
 };
 
 function typeGlyph(item: ItemSummary): string {
@@ -18,9 +19,27 @@ function typeGlyph(item: ItemSummary): string {
   return "T";
 }
 
-function ItemRow({ item, active, onActivate, onHover, onPin }: RowProps) {
+function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowProps) {
+  const previewRef = useRef<HTMLSpanElement>(null);
+
+  // Whether the two-line preview actually clips decides if a text row earns a hover tip.
+  useLayoutEffect(() => {
+    const element = previewRef.current;
+    if (!element) return;
+
+    const measure = () => {
+      const clipped = element.scrollHeight > element.clientHeight + 1;
+      onTipNeed(item.id, item.thumbUrl !== null || item.isPreviewTrimmed || clipped);
+    };
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [item.id, item.thumbUrl, item.isPreviewTrimmed, item.preview, onTipNeed]);
+
   return (
-    <div className="group">
+    <div className="group" data-item-id={item.id}>
       {item.showPinnedHeader ? (
         <div
           className="px-1 pt-0.5 pb-1.5 text-[10.5px] font-semibold"
@@ -33,7 +52,9 @@ function ItemRow({ item, active, onActivate, onHover, onPin }: RowProps) {
       <div
         role="option"
         aria-selected={active}
-        onMouseMove={onHover}
+        onMouseMove={(event) => {
+          onHover(event.currentTarget.getBoundingClientRect().top);
+        }}
         onClick={onActivate}
         className="relative flex min-h-[50px] cursor-default items-center gap-2.5 overflow-hidden rounded-[10px] border px-3 py-2"
         style={{
@@ -70,6 +91,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin }: RowProps) {
         )}
 
         <span
+          ref={previewRef}
           className="min-w-0 flex-1 text-[13px] leading-[1.35] break-all"
           style={{
             color: "var(--text-primary)",
@@ -130,8 +152,10 @@ type Props = {
   activeIndex: number;
   scrollTick: number;
   emptyHint: string;
-  onSelectIndex: (index: number) => void;
+  onSelectIndex: (index: number, anchorY: number) => void;
   onScrollActivity: () => void;
+  onLeaveList: () => void;
+  onTipNeed: (id: number, needs: boolean) => void;
   onActivate: (index: number) => void;
   onPin: (index: number) => void;
 };
@@ -143,6 +167,8 @@ export function ItemList({
   emptyHint,
   onSelectIndex,
   onScrollActivity,
+  onLeaveList,
+  onTipNeed,
   onActivate,
   onPin,
 }: Props) {
@@ -167,6 +193,7 @@ export function ItemList({
     <div
       ref={parentRef}
       onScroll={onScrollActivity}
+      onMouseLeave={onLeaveList}
       className="mt-2 min-h-0 flex-1 overflow-y-auto px-3 pb-2"
       role="listbox"
       aria-label="剪贴板历史"
@@ -200,8 +227,9 @@ export function ItemList({
                   item={item}
                   active={virtualRow.index === activeIndex}
                   onActivate={() => onActivate(virtualRow.index)}
-                  onHover={() => onSelectIndex(virtualRow.index)}
+                  onHover={(anchorY) => onSelectIndex(virtualRow.index, anchorY)}
                   onPin={() => onPin(virtualRow.index)}
+                  onTipNeed={onTipNeed}
                 />
               </div>
             );

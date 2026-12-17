@@ -22,8 +22,22 @@ pub struct PasteTarget {
     pub focus: Option<FocusRestore>,
 }
 
+/// The hover preview currently requested for the preview window.
+#[derive(Clone, Debug)]
+pub struct PreviewState {
+    pub id: i64,
+    pub anchor_y: f64,
+    /// "right" or "left" of the panel.
+    pub side: &'static str,
+    /// Maximum width in CSS pixels that fits beside the panel.
+    pub max_width: f64,
+}
+
 pub struct AppState {
     pub paths: AppPaths,
+    /// Test-only switch for automation on a locked desktop, where the secure desktop keeps
+    /// stealing focus from the panel; never set in normal use.
+    pub dev_keep_visible: bool,
     pub settings: Mutex<SettingsStore>,
     pub store: Arc<Mutex<ItemStore>>,
     pub queue: Arc<SensitiveQueue>,
@@ -34,6 +48,7 @@ pub struct AppState {
     pub dark: AtomicBool,
     pub mica: AtomicBool,
     pub target: Mutex<PasteTarget>,
+    pub preview: Mutex<Option<PreviewState>>,
     pub last_target: Mutex<WindowHandle>,
     /// Collapses the burst of clipboard updates a single copy can produce.
     pub last_hash: Mutex<Option<(String, i64)>>,
@@ -50,6 +65,7 @@ impl AppState {
     ) -> Self {
         Self {
             paths,
+            dev_keep_visible: std::env::var("CLIPSTACK_DEV_KEEP_VISIBLE").as_deref() == Ok("1"),
             settings: Mutex::new(settings),
             store: Arc::new(Mutex::new(store)),
             queue: Arc::new(queue),
@@ -60,6 +76,7 @@ impl AppState {
             dark: AtomicBool::new(false),
             mica: AtomicBool::new(false),
             target: Mutex::new(PasteTarget::default()),
+            preview: Mutex::new(None),
             last_target: Mutex::new(0),
             last_hash: Mutex::new(None),
             suppress_deactivate: AtomicBool::new(false),
