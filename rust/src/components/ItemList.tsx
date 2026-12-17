@@ -56,8 +56,8 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
           onHover(event.currentTarget.getBoundingClientRect().top);
         }}
         onClick={onActivate}
-        className={`relative flex h-[52px] cursor-default items-center gap-2.5 overflow-hidden rounded-[10px] border px-3 py-2 ${
-          item.showPinnedDivider ? "mb-0" : "mb-[2px]"
+        className={`relative flex h-[46px] cursor-default items-center gap-2.5 overflow-hidden rounded-[10px] border px-3 py-1 ${
+          item.showPinnedDivider ? "mb-0" : "mb-[4px]"
         }`}
         style={{
           background: active ? "var(--selection)" : "var(--row-card)",
@@ -79,7 +79,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
             loading="lazy"
             decoding="async"
             draggable={false}
-            className="h-[36px] w-[52px] shrink-0 rounded-[4px] border object-cover"
+            className="h-[32px] w-[46px] shrink-0 rounded-[4px] border object-cover"
             style={{ borderColor: "var(--edge)", background: "var(--badge-bg)" }}
           />
         ) : (
@@ -143,7 +143,7 @@ function ItemRow({ item, active, onActivate, onHover, onPin, onTipNeed }: RowPro
       </div>
 
       {item.showPinnedDivider ? (
-        <div className="mx-3 my-[2px] h-px" style={{ background: "var(--divider)" }} />
+        <div className="mx-3 my-[4px] h-px" style={{ background: "var(--divider)" }} />
       ) : null}
     </div>
   );
@@ -183,7 +183,7 @@ export function ItemList({
     count: items.length,
     getScrollElement: () => parentRef.current,
     getItemKey,
-    estimateSize: () => 54,
+    estimateSize: () => 50,
     overscan: 6,
   });
 
