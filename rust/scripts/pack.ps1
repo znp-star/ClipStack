@@ -78,6 +78,12 @@ if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and -not $env:TAURI_SIGNING_PRIVATE_KEY
     }
 }
 
+# GitHub Actions turns an unset secret into an empty string; the Tauri signer expects the
+# password variable to be absent when the key has no password.
+if ($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -eq '') {
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+}
+
 if (Test-Path $bundleDir) { Remove-Item $bundleDir -Recurse -Force }
 
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
