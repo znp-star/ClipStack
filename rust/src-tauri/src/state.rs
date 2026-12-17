@@ -11,6 +11,8 @@ use clipstack_core::paths::AppPaths;
 use clipstack_core::settings::{SettingsStore, resolve_hotkeys};
 use clipstack_core::storage::{ItemStore, SensitiveQueue};
 
+use crate::dto::UpdateStatusDto;
+
 /// Base URL of the custom protocol. On Windows Tauri maps `clipstack://` to
 /// `http://clipstack.localhost`.
 pub const PROTOCOL_BASE: &str = "http://clipstack.localhost";
@@ -35,6 +37,7 @@ pub struct PreviewState {
 
 pub struct AppState {
     pub paths: AppPaths,
+    pub dev: bool,
     /// Test-only switch for automation on a locked desktop, where the secure desktop keeps
     /// stealing focus from the panel; never set in normal use.
     pub dev_keep_visible: bool,
@@ -49,6 +52,9 @@ pub struct AppState {
     pub mica: AtomicBool,
     pub target: Mutex<PasteTarget>,
     pub preview: Mutex<Option<PreviewState>>,
+    pub update_version: Mutex<Option<String>>,
+    pub update_status: Mutex<UpdateStatusDto>,
+    pub update_busy: AtomicBool,
     pub last_target: Mutex<WindowHandle>,
     /// Collapses the burst of clipboard updates a single copy can produce.
     pub last_hash: Mutex<Option<(String, i64)>>,
@@ -62,9 +68,11 @@ impl AppState {
         settings: SettingsStore,
         store: ItemStore,
         queue: SensitiveQueue,
+        dev: bool,
     ) -> Self {
         Self {
             paths,
+            dev,
             dev_keep_visible: std::env::var("CLIPSTACK_DEV_KEEP_VISIBLE").as_deref() == Ok("1"),
             settings: Mutex::new(settings),
             store: Arc::new(Mutex::new(store)),
@@ -77,6 +85,9 @@ impl AppState {
             mica: AtomicBool::new(false),
             target: Mutex::new(PasteTarget::default()),
             preview: Mutex::new(None),
+            update_version: Mutex::new(None),
+            update_status: Mutex::new(UpdateStatusDto::idle()),
+            update_busy: AtomicBool::new(false),
             last_target: Mutex::new(0),
             last_hash: Mutex::new(None),
             suppress_deactivate: AtomicBool::new(false),

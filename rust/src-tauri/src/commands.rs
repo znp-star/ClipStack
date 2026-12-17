@@ -3,17 +3,21 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use base64::Engine as _;
 use clipstack_core::images;
-use clipstack_core::interop::{self, PasteOutcome};
+use clipstack_core::interop::{self, PasteOutcome, autostart};
 use clipstack_core::logging;
 use clipstack_core::models::{ClipItem, ClipPayload, ClipType};
+use clipstack_core::settings::{
+    HotkeyAction, HotkeyGesture, HotkeyTable, hotkeys_to_settings, validate_hotkey,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::dto::{
     Appearance, CountsDto, ItemSummary, PasteResultDto, PreviewDto, PreviewHintDto, SettingsDto,
-    SnapshotDto,
+    SettingsPatchDto, SnapshotDto,
 };
 use crate::preview;
 use crate::state::{AppState, MAX_ROWS, PROTOCOL_BASE, PreviewState, now_ms};
@@ -79,8 +83,7 @@ pub fn apply_theme(
     window::apply_theme(&window, &state, dark)
 }
 
-#[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> SettingsDto {
+pub(crate) fn settings_dto(state: &AppState) -> SettingsDto {
     let settings = state
         .settings
         .lock()
@@ -98,6 +101,142 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsDto {
         paused: state.paused.load(Ordering::Acquire),
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> SettingsDto {
+    settings_dto(&state)
+}
+
+/// Validates and stores the settings page draft, rebinds the global hotkey first (restoring
+/// the previous binding on failure) and applies every changed value immediately.
+#[tauri::command]
+pub fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: SettingsPatchDto,
+) -> Result<SettingsDto, String> {
+    if !(1..=30).contains(&patch.retention_days) {
+        return Err("保留天数请填 1–30 之间的整数".to_string());
+    }
+    if !(1..=60).contains(&patch.sensitive_ttl_minutes) {
+        return Err("敏感内容保留分钟请填 1–60 之间的整数".to_string());
+    }
+
+    let theme = match patch.theme.trim().to_ascii_lowercase().as_str() {
+        "light" => "light",
+        "dark" => "dark",
+        _ => "system",
+    }
+    .to_string();
+
+    let mut table: HotkeyTable = BTreeMap::new();
+    for action in HotkeyAction::ALL {
+        let text = patch
+            .hotkeys
+            .get(action.id())
+            .map(String::as_str)
+            .unwrap_or("");
+        let gesture = HotkeyGesture::parse(text)
+            .ok_or_else(|| format!("{}：快捷键格式无效", action.label()))?;
+        table.insert(action, gesture);
+    }
+
+    for action in HotkeyAction::ALL {
+        let gesture = table[&action];
+        validate_hotkey(action, gesture, &table)
+            .map_err(|error| format!("{}：{}", action.label(), error))?;
+    }
+
+    let old_table = state
+        .settings
+        .lock()
+        .map(|settings| settings.current().resolved_hotkeys())
+        .unwrap_or_else(|_| {
+            let mut defaults = BTreeMap::new();
+            for action in HotkeyAction::ALL {
+                defaults.insert(action, action.default_gesture());
+            }
+            defaults
+        });
+    let old_global = old_table[&HotkeyAction::ShowPanel];
+    let new_global = table[&HotkeyAction::ShowPanel];
+
+    if new_global != old_global {
+        let mut hotkey_guard = state
+            .hotkey
+            .lock()
+            .map_err(|_| "热键状态不可用".to_string())?;
+        let Some(hotkey) = hotkey_guard.as_mut() else {
+            return Err("热键服务还没就绪".to_string());
+        };
+        if !hotkey.register(new_global) {
+            // Accepting a gesture Windows refuses would leave the panel unreachable.
+            let _ = hotkey.register(old_global);
+            return Err(format!(
+                "全局快捷键 {} 被其他程序占用，请换一个",
+                new_global.format()
+            ));
+        }
+    }
+
+    let stored_hotkeys = hotkeys_to_settings(&table);
+    {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "设置暂时不可用".to_string())?;
+        let current = settings.current_mut();
+        current.retention_days = patch.retention_days;
+        current.sensitive_ttl_minutes = patch.sensitive_ttl_minutes;
+        current.autostart = patch.autostart;
+        current.theme = theme.clone();
+        current.show_preview_tip = patch.show_preview_tip;
+        current.hotkeys = stored_hotkeys;
+        settings
+            .save()
+            .map_err(|error| format!("设置保存失败：{error}"))?;
+    }
+
+    state
+        .queue
+        .set_ttl(Duration::from_secs(patch.sensitive_ttl_minutes as u64 * 60));
+
+    // A shorter retention window may make existing rows expire right away.
+    let cutoff = now_ms() - i64::from(patch.retention_days) * 24 * 60 * 60 * 1000;
+    let removed = {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "存储暂时不可用".to_string())?;
+        store
+            .delete_older_than(cutoff)
+            .map_err(|error| error.to_string())?
+    };
+    let dropped = state.queue.purge(now_ms());
+    if removed > 0 || dropped > 0 {
+        let revision = state.bump_revision();
+        let _ = app.emit(
+            "clip://changed",
+            serde_json::json!({ "revision": revision }),
+        );
+    }
+
+    if !state.dev
+        && let Err(error) = autostart::apply(patch.autostart)
+    {
+        logging::warn(format!("Autostart could not be applied: {error}"));
+    }
+
+    if let Err(error) = window::apply_theme_preference(&app, &state, &theme) {
+        logging::warn(format!("Theme could not be applied: {error}"));
+    }
+
+    let dto = settings_dto(&state);
+    let _ = app.emit_to("main", "settings://changed", dto.clone());
+    crate::tray::sync_menu(&app);
+    logging::info("Settings saved");
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -518,13 +657,19 @@ pub fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_paused(state: State<'_, AppState>, paused: bool) -> Result<bool, String> {
+pub fn set_paused(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paused: bool,
+) -> Result<bool, String> {
     if let Ok(monitor) = state.monitor.lock()
         && let Some(monitor) = monitor.as_ref()
     {
         monitor.set_paused(paused);
     }
     state.paused.store(paused, Ordering::Release);
+    crate::tray::sync_menu(&app);
+    let _ = app.emit_to("main", "settings://changed", settings_dto(&state));
     Ok(paused)
 }
 
@@ -635,4 +780,10 @@ pub fn place_preview(
 pub fn hide_preview_tip(app: AppHandle) -> Result<(), String> {
     window::hide_preview_tip(&app);
     Ok(())
+}
+
+/// Opens the settings overlay (same entry the tray "设置…" item uses).
+#[tauri::command]
+pub fn open_settings(app: AppHandle) {
+    crate::tray::open_settings(&app);
 }

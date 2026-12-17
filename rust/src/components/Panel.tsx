@@ -11,12 +11,15 @@ import type {
   SettingsDto,
   Snapshot,
   StatusMessage,
+  UpdateStatus,
 } from "../lib/types";
 import { ConfirmOverlay } from "./ConfirmOverlay";
 import { EditOverlay } from "./EditOverlay";
 import { FilterTabs } from "./FilterTabs";
 import { ItemList } from "./ItemList";
 import { SearchBar } from "./SearchBar";
+import { SettingsOverlay } from "./SettingsOverlay";
+import { UpdateOverlay } from "./UpdateOverlay";
 
 const FILTER_ORDER: FilterId[] = ["all", "text", "link", "image", "file", "sensitive"];
 const ACTION_IDS: HotkeyActionId[] = [
@@ -58,9 +61,18 @@ function defaultTopIndex(snapshot: Snapshot): number {
 type Props = {
   appearance: Appearance;
   settings: SettingsDto;
+  updateStatus: UpdateStatus | null;
+  onSettingsChanged: (settings: SettingsDto) => void;
+  onDismissUpdate: () => void;
 };
 
-export function Panel({ appearance, settings }: Props) {
+export function Panel({
+  appearance,
+  settings,
+  updateStatus,
+  onSettingsChanged,
+  onDismissUpdate,
+}: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const fetchSeqRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
@@ -122,6 +134,7 @@ export function Panel({ appearance, settings }: Props) {
   const [status, setStatus] = useState<StatusMessage | null>(null);
   const [editState, setEditState] = useState<EditState | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [moreHintsOpen, setMoreHintsOpen] = useState(false);
 
   const applySnapshot = useCallback((next: Snapshot | null) => {
@@ -301,6 +314,10 @@ export function Panel({ appearance, settings }: Props) {
   const handleTipNeed = useCallback((id: number, needs: boolean) => {
     tipNeedsRef.current.set(id, needs);
   }, []);
+
+  useEffect(() => {
+    if (!settings.showPreviewTip) hideTip();
+  }, [settings.showPreviewTip, hideTip]);
 
   const updateTipForSelection = useCallback(() => {
     if (!settings.showPreviewTip) {
@@ -646,6 +663,7 @@ export function Panel({ appearance, settings }: Props) {
       setStatus(null);
       setEditState(null);
       setConfirmOpen(false);
+      setSettingsOpen(false);
       setMoreHintsOpen(false);
       void loadSnapshot("", "all", { mode: "top" });
       requestAnimationFrame(() => inputRef.current?.focus());
@@ -654,7 +672,15 @@ export function Panel({ appearance, settings }: Props) {
       resetTipState();
       setEditState(null);
       setConfirmOpen(false);
+      setSettingsOpen(false);
       setMoreHintsOpen(false);
+    });
+    const offOpenSettings = listen("settings://open", () => {
+      hideTipRef.current();
+      setEditState(null);
+      setConfirmOpen(false);
+      setMoreHintsOpen(false);
+      setSettingsOpen(true);
     });
 
     return () => {
@@ -663,8 +689,15 @@ export function Panel({ appearance, settings }: Props) {
       void offChanged.then((unlisten) => unlisten());
       void offShown.then((unlisten) => unlisten());
       void offHidden.then((unlisten) => unlisten());
+      void offOpenSettings.then((unlisten) => unlisten());
     };
   }, [loadSnapshot, resetPointerAnchor, resetTipState, setFilter, setQuery]);
+
+  const updateBlocking =
+    updateStatus !== null &&
+    (updateStatus.phase === "downloading" ||
+      updateStatus.phase === "installing" ||
+      (updateStatus.phase === "error" && !!updateStatus.error));
 
   // Keyboard handling. Input method composition is left untouched so confirming Chinese
   // candidates with Enter never pastes a row.
@@ -672,7 +705,7 @@ export function Panel({ appearance, settings }: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (event.isComposing || composingRef.current) return;
-      if (editState || confirmOpen) return;
+      if (editState || confirmOpen || settingsOpen || updateBlocking) return;
 
       const key = event.key;
       const hasCommandModifier = event.ctrlKey || event.altKey || event.metaKey;
@@ -773,6 +806,8 @@ export function Panel({ appearance, settings }: Props) {
     moveToBoundary,
     pasteSelected,
     pinSelected,
+    settingsOpen,
+    updateBlocking,
   ]);
 
   const parsedHints = useMemo(() => {
@@ -962,6 +997,25 @@ export function Panel({ appearance, settings }: Props) {
           }}
           onConfirm={() => void confirmClearHistory()}
         />
+      ) : null}
+
+      {settingsOpen ? (
+        <SettingsOverlay
+          settings={settings}
+          onClose={() => {
+            setSettingsOpen(false);
+            inputRef.current?.focus();
+          }}
+          onSaved={(saved) => {
+            onSettingsChanged(saved);
+            setSettingsOpen(false);
+            inputRef.current?.focus();
+          }}
+        />
+      ) : null}
+
+      {updateBlocking && updateStatus ? (
+        <UpdateOverlay status={updateStatus} onDismiss={onDismissUpdate} />
       ) : null}
     </div>
   );

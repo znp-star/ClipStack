@@ -65,6 +65,31 @@ export type StatusMessage = {
   warning: boolean;
 };
 
+export type UpdateStatus = {
+  phase:
+    | "idle"
+    | "checking"
+    | "upToDate"
+    | "available"
+    | "downloading"
+    | "installing"
+    | "error"
+    | "unsupported";
+  version: string | null;
+  error: string | null;
+  percent: number | null;
+  currentVersion: string;
+};
+
+export type SettingsPatch = {
+  retentionDays: number;
+  sensitiveTtlMinutes: number;
+  autostart: boolean;
+  theme: string;
+  showPreviewTip: boolean;
+  hotkeys: Record<string, string>;
+};
+
 export type HotkeyActionId =
   | "showPanel"
   | "focusSearch"

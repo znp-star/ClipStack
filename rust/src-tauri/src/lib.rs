@@ -3,6 +3,8 @@ mod dto;
 mod preview;
 mod protocol;
 mod state;
+mod tray;
+mod updater;
 mod window;
 
 use std::path::PathBuf;
@@ -18,7 +20,7 @@ use clipstack_core::paths::{self, AppPaths, DATA_DIR_ENV};
 use clipstack_core::security;
 use clipstack_core::settings::{HotkeyAction, HotkeyGesture, SettingsStore};
 use clipstack_core::storage::{ItemStore, SensitiveQueue};
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 use crate::state::{AppState, now_ms};
 
@@ -88,17 +90,43 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         100 * 1024 * 1024,
         Duration::from_secs(sensitive_ttl_minutes as u64 * 60),
     );
-    let state = AppState::new(paths, settings, store, queue);
+    // Manage state before any webview exists: webviews start loading immediately on creation
+    // and their first IPC commands must already see AppState.
+    app.manage(AppState::new(paths, settings, store, queue, dev));
 
-    // 4. Window theme before the first paint.
-    let main_window = app
-        .get_webview_window("main")
-        .expect("main window is declared in tauri.conf.json");
-    if let Some(preview) = app.get_webview_window("preview")
-        && let Ok(hwnd) = window::raw_hwnd(&preview)
-    {
+    // 4. Create both windows at runtime, after the state is managed.
+    let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("ClipStack")
+        .inner_size(420.0, 520.0)
+        .min_inner_size(320.0, 320.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .resizable(true)
+        .visible(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .disable_drag_drop_handler()
+        .build()?;
+
+    let preview = WebviewWindowBuilder::new(app, "preview", WebviewUrl::App("index.html".into()))
+        .title("ClipStack Preview")
+        .inner_size(360.0, 200.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .visible(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .disable_drag_drop_handler()
+        .build()?;
+    if let Ok(hwnd) = window::raw_hwnd(&preview) {
         make_non_activating_overlay(hwnd);
     }
+
+    let state = app.state::<AppState>();
     let theme_preference = state
         .settings
         .lock()
@@ -109,7 +137,9 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         logging::warn(format!("Initial theme could not be applied: {error}"));
     }
 
-    app.manage(state);
+    if let Err(error) = tray::setup(app.handle()) {
+        logging::warn(format!("Tray icon could not be created: {error}"));
+    }
 
     // 5. Single instance (production only).
     if !dev {
@@ -196,7 +226,34 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         });
     }
 
+    updater::start_silent_check(app.handle());
+
     Ok(())
+}
+
+/// Releases what the updater installer has to replace before the process exits.
+pub fn prepare_for_update(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut monitor) = state.monitor.lock()
+            && let Some(mut monitor) = monitor.take()
+        {
+            monitor.stop();
+        }
+        if let Ok(mut hotkey) = state.hotkey.lock()
+            && let Some(mut hotkey) = hotkey.take()
+        {
+            hotkey.unregister();
+        }
+        state.queue.clear();
+    }
+    app.remove_tray_by_id("main-tray");
+    logging::info("Released resources for the update");
+}
+
+pub fn quit_app(app: &AppHandle) {
+    prepare_for_update(app);
+    logging::info("ClipStack exited");
+    app.exit(0);
 }
 
 /// Stores or holds one clipboard payload and notifies a visible panel.
@@ -282,11 +339,16 @@ pub fn run() {
     let dev = dev_mode();
     let app = tauri::Builder::default()
         .register_uri_scheme_protocol("clipstack", protocol::handle)
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::appearance,
             commands::is_panel_visible,
             commands::apply_theme,
             commands::get_settings,
+            commands::save_settings,
+            updater::get_update_status,
+            updater::check_update,
+            updater::download_and_install_update,
             commands::get_hotkey_labels,
             commands::get_snapshot,
             commands::get_item_preview,
@@ -304,6 +366,7 @@ pub fn run() {
             commands::show_preview_tip,
             commands::place_preview,
             commands::hide_preview_tip,
+            commands::open_settings,
         ])
         .on_window_event(window::on_window_event)
         .setup(move |app| {

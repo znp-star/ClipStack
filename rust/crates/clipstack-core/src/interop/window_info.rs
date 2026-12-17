@@ -206,6 +206,60 @@ pub fn is_window_visible(handle: WindowHandle) -> bool {
     handle != NO_WINDOW && unsafe { IsWindowVisible(as_hwnd(handle)) != 0 }
 }
 
+/// Native informational dialog used by tray actions and the updater.
+pub fn message_box(parent: WindowHandle, title: &str, text: &str, warning: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MessageBoxW,
+    };
+
+    let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let parent_hwnd = if parent == NO_WINDOW {
+        ptr::null_mut()
+    } else {
+        as_hwnd(parent)
+    };
+    let icon = if warning {
+        MB_ICONWARNING
+    } else {
+        MB_ICONINFORMATION
+    };
+
+    unsafe {
+        MessageBoxW(
+            parent_hwnd,
+            text_wide.as_ptr(),
+            title_wide.as_ptr(),
+            MB_OK | icon,
+        );
+    }
+}
+
+/// Native yes/no confirmation dialog, defaulting to No like the old WPF Messageboxes.
+pub fn confirm_yes_no(parent: WindowHandle, title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW,
+    };
+
+    let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let parent_hwnd = if parent == NO_WINDOW {
+        ptr::null_mut()
+    } else {
+        as_hwnd(parent)
+    };
+
+    let result = unsafe {
+        MessageBoxW(
+            parent_hwnd,
+            text_wide.as_ptr(),
+            title_wide.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        )
+    };
+    result == IDYES
+}
+
 /// Native window rectangle `(left, top, width, height)` in physical pixels, including the
 /// invisible DWM resize borders that Tauri's logical outer size leaves out.
 pub fn window_rect(handle: WindowHandle) -> Option<(i32, i32, u32, u32)> {

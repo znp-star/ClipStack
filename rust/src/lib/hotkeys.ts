@@ -86,7 +86,14 @@ export function parseHotkey(text: string | undefined | null): ParsedHotkey | nul
     }
   }
 
-  return parsed.key ? parsed : null;
+  if (!parsed.key) return null;
+  const key = parsed.key;
+  const validKey =
+    /^[A-Za-z]$/.test(key) ||
+    /^[0-9]$/.test(key) ||
+    /^F([1-9]|1[0-9]|2[0-4])$/i.test(key) ||
+    key.toLowerCase() in NAMED_KEYS;
+  return validKey ? parsed : null;
 }
 
 export function matchesHotkey(event: KeyboardEvent, parsed: ParsedHotkey | null): boolean {

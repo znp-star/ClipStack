@@ -6,11 +6,12 @@ import { PreviewTipWindow } from "./components/PreviewTipWindow";
 import { ResizeHandles } from "./components/ResizeHandles";
 import { api } from "./lib/ipc";
 import { applyAppearance } from "./lib/theme";
-import type { Appearance, SettingsDto } from "./lib/types";
+import type { Appearance, SettingsDto, UpdateStatus } from "./lib/types";
 
 function MainApp() {
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [settings, setSettings] = useState<SettingsDto | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,10 +42,31 @@ function MainApp() {
     const offTheme = listen<Appearance>("theme://changed", (event) => {
       setAppearance(event.payload);
     });
+    const offSettings = listen<SettingsDto>("settings://changed", (event) => {
+      setSettings(event.payload);
+    });
+    const offUpdate = listen<UpdateStatus>("update://status", (event) => {
+      setUpdateStatus(event.payload);
+    });
+    const offShown = listen("panel://shown", () => {
+      void api
+        .getUpdateStatus()
+        .then((status) => {
+          if (status.phase !== "idle") setUpdateStatus(status);
+        })
+        .catch(() => {});
+    });
+    void api
+      .getUpdateStatus()
+      .then(setUpdateStatus)
+      .catch(() => {});
 
     return () => {
       cancelled = true;
       void offTheme.then((unlisten) => unlisten());
+      void offSettings.then((unlisten) => unlisten());
+      void offUpdate.then((unlisten) => unlisten());
+      void offShown.then((unlisten) => unlisten());
     };
   }, []);
 
@@ -60,7 +82,13 @@ function MainApp() {
   return (
     <div className="relative h-full w-full overflow-hidden">
       <ResizeHandles />
-      <Panel appearance={appearance} settings={settings} />
+      <Panel
+        appearance={appearance}
+        settings={settings}
+        updateStatus={updateStatus}
+        onSettingsChanged={setSettings}
+        onDismissUpdate={() => setUpdateStatus(null)}
+      />
     </div>
   );
 }

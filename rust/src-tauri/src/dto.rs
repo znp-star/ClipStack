@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +60,40 @@ pub struct SettingsDto {
     pub hotkeys: BTreeMap<String, String>,
     pub paused: bool,
     pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatusDto {
+    /// idle / checking / upToDate / available / downloading / installing / error / unsupported
+    pub phase: String,
+    pub version: Option<String>,
+    pub error: Option<String>,
+    pub percent: Option<u32>,
+    pub current_version: String,
+}
+
+impl UpdateStatusDto {
+    pub fn idle() -> Self {
+        Self {
+            phase: "idle".to_string(),
+            version: None,
+            error: None,
+            percent: None,
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatchDto {
+    pub retention_days: i32,
+    pub sensitive_ttl_minutes: i32,
+    pub autostart: bool,
+    pub theme: String,
+    pub show_preview_tip: bool,
+    pub hotkeys: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

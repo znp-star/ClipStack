@@ -10,50 +10,34 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "ClipStack",
-        "width": 420,
-        "height": 520,
-        "minWidth": 320,
-        "minHeight": 320,
-        "decorations": false,
-        "transparent": true,
-        "shadow": true,
-        "resizable": true,
-        "visible": false,
-        "skipTaskbar": true,
-        "alwaysOnTop": true,
-        "dragDropEnabled": false
-      },
-      {
-        "label": "preview",
-        "title": "ClipStack Preview",
-        "width": 360,
-        "height": 200,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
-        "resizable": false,
-        "visible": false,
-        "skipTaskbar": true,
-        "alwaysOnTop": true,
-        "focus": false,
-        "dragDropEnabled": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/icon.ico"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4OURBRTJEODFFQTMxOUYKUldTZk1lcUJMYTZkZUlTWElsMkdBNk9VbWxGbVhIQjF6YnM5L2ZCQlU3ajJEeEJackVSdm1YNmkK",
+      "endpoints": [
+        "https://github.com/znp-star/ClipStack/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

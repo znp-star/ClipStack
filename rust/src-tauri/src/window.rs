@@ -58,6 +58,26 @@ pub fn apply_theme(
     Ok(appearance(state))
 }
 
+/// Applies a stored theme preference ("system" / "light" / "dark") to the panel and notifies
+/// every webview (the preview window uses the same palette).
+pub fn apply_theme_preference(
+    app: &AppHandle,
+    state: &AppState,
+    preference: &str,
+) -> Result<Appearance, String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is missing".to_string())?;
+    let dark = match preference {
+        "dark" => true,
+        "light" => false,
+        _ => matches!(window.theme(), Ok(Theme::Dark)),
+    };
+    let appearance = apply_theme(&window, state, dark)?;
+    let _ = app.emit("theme://changed", appearance.clone());
+    Ok(appearance)
+}
+
 /// Remembers the window a paste should go to. Opening the panel from the tray leaves the
 /// taskbar (or desktop) in the foreground, which cannot take a paste, so the last real
 /// application window is reused instead.
@@ -304,7 +324,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                     let Some(window) = inner.get_webview_window("main") else {
                         return;
                     };
-                    let state = inner.state::<AppState>();
+                    let Some(state) = inner.try_state::<AppState>() else {
+                        return;
+                    };
                     if state.suppress_deactivate.load(Ordering::Acquire) || state.dev_keep_visible {
                         return;
                     }
@@ -330,7 +352,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             });
         }
         WindowEvent::ThemeChanged(theme) => {
-            let state = app.state::<AppState>();
+            // Tauri can raise theme events while creating windows, before `setup` has
+            // managed AppState; ignore those until the state exists.
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
             let preference = state
                 .settings
                 .lock()

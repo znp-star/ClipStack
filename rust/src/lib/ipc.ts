@@ -5,7 +5,9 @@ import type {
   PasteResult,
   PreviewDto,
   SettingsDto,
+  SettingsPatch,
   Snapshot,
+  UpdateStatus,
 } from "./types";
 
 export const api = {
@@ -13,6 +15,13 @@ export const api = {
   isPanelVisible: () => invoke<boolean>("is_panel_visible"),
   applyTheme: (dark: boolean) => invoke<Appearance>("apply_theme", { dark }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
+  saveSettings: (patch: SettingsPatch) =>
+    invoke<SettingsDto>("save_settings", { patch }),
+  openSettings: () => invoke<void>("open_settings"),
+  getUpdateStatus: () => invoke<UpdateStatus>("get_update_status"),
+  checkUpdate: () => invoke<UpdateStatus>("check_update"),
+  downloadAndInstallUpdate: () =>
+    invoke<void>("download_and_install_update"),
   getSnapshot: (query: string, filter: FilterId) =>
     invoke<Snapshot>("get_snapshot", { query, filter }),
   getItemPreview: (id: number) => invoke<PreviewDto>("get_item_preview", { id }),

@@ -1,0 +1,83 @@
+name: Rust Release
+
+on:
+  push:
+    tags: ['rust-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，形如 1.0.0（不要带 v）'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version and tag
+        id: version
+        shell: pwsh
+        run: |
+          $v = '${{ github.event.inputs.version }}'
+          if ([string]::IsNullOrWhiteSpace($v)) { $v = '${{ github.ref_name }}' -replace '^rust-v', '' }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "版本号必须是 x.y.z，实际是 '$v'" }
+          $tag = '${{ github.ref_name }}'
+          if ($tag -notlike 'rust-v*') { $tag = "rust-v$v" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Tests
+        run: |
+          pnpm typecheck
+          pnpm test
+          cargo test --workspace
+          cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored
+
+      - name: Pack signed NSIS, portable zip and latest.json
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./scripts/pack.ps1 -Version ${{ steps.version.outputs.value }} -Tag ${{ steps.version.outputs.tag }}
+
+      - name: Upload to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ steps.version.outputs.tag }}'
+          $files = Get-ChildItem artifacts/releases -File | ForEach-Object { $_.FullName }
+          $notes = "artifacts/releases/release-notes-${{ steps.version.outputs.value }}.md"
+          $existing = gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "ClipStack ${{ steps.version.outputs.value }}" --notes-file $notes --prerelease
+          }
