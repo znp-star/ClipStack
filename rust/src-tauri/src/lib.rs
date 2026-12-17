@@ -1,189 +1,319 @@
-mod backdrop;
-mod hotkey_probe;
-mod webview_power;
+mod commands;
+mod dto;
+mod preview;
+mod protocol;
+mod state;
+mod window;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, Manager};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-static IS_DARK: AtomicBool = AtomicBool::new(false);
-static MICA_AVAILABLE: AtomicBool = AtomicBool::new(false);
-static WEBVIEW_SUSPENDED: AtomicBool = AtomicBool::new(false);
+use clipstack_core::clipboard::ClipboardMonitor;
+use clipstack_core::interop::{GlobalHotkey, SingleInstance, SingleInstanceOutcome, autostart};
+use clipstack_core::logging;
+use clipstack_core::models::ClipPayload;
+use clipstack_core::paths::{self, AppPaths, DATA_DIR_ENV};
+use clipstack_core::security;
+use clipstack_core::settings::{HotkeyAction, HotkeyGesture, SettingsStore};
+use clipstack_core::storage::{ItemStore, SensitiveQueue};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Appearance {
-    dark: bool,
-    mica: bool,
-    accent: String,
+use crate::state::{AppState, now_ms};
+
+const DEV_HOTKEY_ENV: &str = "CLIPSTACK_DEV_HOTKEY";
+const DEV_DEFAULT_HOTKEY: &str = "Ctrl+Shift+F9";
+
+fn dev_mode() -> bool {
+    std::env::var("CLIPSTACK_DEV").as_deref() == Ok("1")
 }
 
-fn current_appearance() -> Appearance {
-    Appearance {
-        dark: IS_DARK.load(Ordering::Relaxed),
-        mica: MICA_AVAILABLE.load(Ordering::Relaxed),
-        accent: format!("#{:06X}", backdrop::accent_color() & 0x00FF_FFFF),
+fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Data locations. Dev runs always stay out of the real data directory unless the
+    // caller explicitly points CLIPSTACK_DATA_DIR somewhere.
+    let paths = if dev && std::env::var_os(DATA_DIR_ENV).is_none() {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        AppPaths::new(base.join("ClipStack-data-dev"))
+    } else {
+        AppPaths::discover()
+    };
+
+    let mut migration_message = None;
+    if !dev
+        && std::env::var_os(DATA_DIR_ENV).is_none()
+        && let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        && let Some(result) = paths::migrate_legacy_root(&local)
+    {
+        migration_message = Some(result);
     }
-}
 
-fn raw_hwnd(window: &tauri::WebviewWindow) -> Result<isize, String> {
-    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    Ok(hwnd.0 as isize)
-}
+    paths.ensure_created()?;
+    logging::init(paths.logs())?;
+    logging::info(format!(
+        "ClipStack starting (rust {})",
+        env!("CARGO_PKG_VERSION")
+    ));
+    match migration_message {
+        Some(Ok(message)) => logging::info(message),
+        Some(Err(message)) => logging::warn(message),
+        None => {}
+    }
 
-/// Applies the theme to the native window frame and remembers the result so the frontend can
-/// pick the translucent (Mica) or opaque (fallback) surface.
-#[tauri::command]
-fn apply_theme(app: AppHandle, dark: bool) -> Result<Appearance, String> {
-    let window = app
+    // 2. Settings and startup side effects.
+    let mut settings = SettingsStore::new(paths.settings());
+    settings.load();
+    if dev {
+        logging::info("Dev mode: autostart and single-instance checks are disabled");
+    } else if let Err(error) = autostart::apply(settings.current().autostart) {
+        logging::warn(format!("Autostart could not be applied: {error}"));
+    }
+
+    let retention_days = settings.current().retention_days.clamp(1, 30);
+    let sensitive_ttl_minutes = settings.current().sensitive_ttl_minutes.clamp(1, 60);
+
+    // 3. Storage, sensitive queue and startup cleanup.
+    let store = ItemStore::open(paths.database(), Some(&paths.images()))?;
+    let cutoff = now_ms() - i64::from(retention_days) * 24 * 60 * 60 * 1000;
+    if let Ok(removed) = store.delete_older_than(cutoff)
+        && removed > 0
+    {
+        logging::info(format!("Purged {removed} expired items"));
+    }
+
+    let queue = SensitiveQueue::with_limits(
+        50,
+        100 * 1024 * 1024,
+        Duration::from_secs(sensitive_ttl_minutes as u64 * 60),
+    );
+    let state = AppState::new(paths, settings, store, queue);
+
+    // 4. Window theme before the first paint.
+    let main_window = app
         .get_webview_window("main")
-        .ok_or_else(|| "main window is not available".to_string())?;
-    let hwnd = raw_hwnd(&window)?;
+        .expect("main window is declared in tauri.conf.json");
+    let theme_preference = state
+        .settings
+        .lock()
+        .map(|guard| guard.current().theme.clone())
+        .unwrap_or_else(|_| "system".to_string());
+    let dark = window::initial_dark(&theme_preference, &main_window);
+    if let Err(error) = window::apply_theme(&main_window, &state, dark) {
+        logging::warn(format!("Initial theme could not be applied: {error}"));
+    }
 
-    let mica = backdrop::try_apply_mica(hwnd, dark);
-    IS_DARK.store(dark, Ordering::Relaxed);
-    MICA_AVAILABLE.store(mica, Ordering::Relaxed);
+    app.manage(state);
 
-    Ok(current_appearance())
-}
+    // 5. Single instance (production only).
+    if !dev {
+        match SingleInstance::acquire()? {
+            SingleInstanceOutcome::AlreadyRunning => {
+                logging::info("Another instance is running; activating it");
+                std::process::exit(0);
+            }
+            SingleInstanceOutcome::Acquired(mut instance) => {
+                let handle = app.handle().clone();
+                instance.start_activation_listener(move || {
+                    let inner = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        window::show_panel(&inner);
+                    });
+                });
+                app.manage(instance);
+            }
+        }
+    }
 
-#[tauri::command]
-fn appearance() -> Appearance {
-    current_appearance()
-}
+    // 6. Clipboard monitor.
+    let monitor_handle = app.handle().clone();
+    let monitor = ClipboardMonitor::start(move |payload| ingest(&monitor_handle, payload))
+        .map_err(std::io::Error::other)?;
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut slot) = state.monitor.lock() {
+            *slot = Some(monitor);
+        }
+    }
 
-#[tauri::command]
-fn show_panel(app: AppHandle) -> Result<(), String> {
-    show_and_focus(&app);
+    // 7. Global hotkey.
+    let hotkey_handle = app.handle().clone();
+    let mut hotkey = match GlobalHotkey::new(move || {
+        logging::info("Show-panel hotkey pressed");
+        let inner = hotkey_handle.clone();
+        let _ = hotkey_handle.run_on_main_thread(move || {
+            window::toggle_panel(&inner);
+        });
+    }) {
+        Ok(hotkey) => hotkey,
+        Err(error) => {
+            logging::warn(format!("Global hotkey window failed: {error}"));
+            return Err(error.into());
+        }
+    };
+
+    let gesture = if dev {
+        std::env::var(DEV_HOTKEY_ENV)
+            .ok()
+            .and_then(|text| HotkeyGesture::parse(&text))
+            .or_else(|| HotkeyGesture::parse(DEV_DEFAULT_HOTKEY))
+    } else {
+        let state = app.state::<AppState>();
+        let table = state
+            .settings
+            .lock()
+            .map(|guard| guard.current().resolved_hotkeys())
+            .unwrap_or_default();
+        table.get(&HotkeyAction::ShowPanel).copied()
+    };
+
+    let registered = gesture.is_some_and(|gesture| hotkey.register(gesture));
+    if !registered {
+        logging::warn("Show-panel hotkey could not be registered; it may be owned by another app");
+    }
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut slot) = state.hotkey.lock() {
+            *slot = Some(hotkey);
+        }
+    }
+
+    // 8. First show unless --silent (autostart). Showing from inside `setup` runs before the
+    // event loop is pumping; defer briefly so activation and focus behave like a hotkey show.
+    let silent = std::env::args().any(|arg| arg.eq_ignore_ascii_case("--silent"));
+    if !silent {
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            let inner = handle.clone();
+            let _ = handle.run_on_main_thread(move || window::show_panel(&inner));
+        });
+    }
+
     Ok(())
 }
 
-#[tauri::command]
-fn hide_panel(app: AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window is not available".to_string())?;
-    window.hide().map_err(|error| error.to_string())
-}
-
-pub fn show_and_focus(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+/// Stores or holds one clipboard payload and notifies a visible panel.
+fn ingest(app: &AppHandle, payload: ClipPayload) {
+    let state = app.state::<AppState>();
+    if state.paused.load(Ordering::Acquire) {
         return;
-    };
-
-    if WEBVIEW_SUSPENDED.swap(false, Ordering::AcqRel) {
-        webview_power::show_and_resume(app);
     }
 
-    let _ = window.show();
-    if let Ok(hwnd) = raw_hwnd(&window) {
-        force_foreground(hwnd);
-    }
-    let _ = window.set_focus();
-    let _ = app.emit("panel://shown", ());
-}
-
-/// Brings the panel to the foreground, including the thread-input fallback used by the WPF
-/// build for cases where Windows refuses a plain `SetForegroundWindow`.
-fn force_foreground(hwnd_raw: isize) {
-    use std::ffi::c_void;
-    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    };
-
-    let hwnd = hwnd_raw as *mut c_void;
-    unsafe {
-        if GetForegroundWindow() == hwnd {
+    let now = now_ms();
+    // One copy can raise several WM_CLIPBOARDUPDATE messages; keep only the first.
+    {
+        let Ok(mut last) = state.last_hash.lock() else {
             return;
-        }
-
-        ShowWindow(hwnd, SW_RESTORE);
-        if SetForegroundWindow(hwnd) != 0 {
-            return;
-        }
-
-        let foreground = GetForegroundWindow();
-        let foreground_thread = if foreground.is_null() {
-            0
-        } else {
-            GetWindowThreadProcessId(foreground, std::ptr::null_mut())
         };
-        let current_thread = GetCurrentThreadId();
-        if foreground_thread == 0 || foreground_thread == current_thread {
+        if let Some((hash, at)) = last.as_ref()
+            && *hash == payload.content_hash
+            && now - *at < 800
+        {
             return;
         }
+        *last = Some((payload.content_hash.clone(), now));
+    }
 
-        if AttachThreadInput(current_thread, foreground_thread, 1) == 0 {
-            return;
+    let prefix: String = payload.content_hash.chars().take(8).collect();
+    let source = payload.source_app.as_deref().unwrap_or("unknown");
+
+    // Sensitive payloads stop here: held in memory for a few minutes, never written to disk.
+    let verdict = security::evaluate(&payload);
+    if verdict.is_sensitive {
+        let held = state.queue.add(&payload, now);
+        logging::info(format!(
+            "Held sensitive {} item #{} ({prefix}, {:?}: {}) from {source}",
+            payload.clip_type.as_db(),
+            held.id,
+            verdict.reason,
+            verdict.detail.unwrap_or_default()
+        ));
+    } else {
+        let stored = {
+            let Ok(store) = state.store.lock() else {
+                logging::error("Failed to store clipboard item", None);
+                return;
+            };
+            store.add_or_touch(&payload, now)
+        };
+
+        match stored {
+            Ok(item) => {
+                let chars = payload
+                    .text
+                    .as_deref()
+                    .map(|text| text.chars().count())
+                    .unwrap_or(0);
+                logging::info(format!(
+                    "Captured {} item #{} ({prefix}, {chars} chars, use_count={}) from {source}",
+                    payload.clip_type.as_db(),
+                    item.id,
+                    item.use_count
+                ));
+            }
+            Err(error) => {
+                logging::error("Failed to store clipboard item", Some(&error));
+                return;
+            }
         }
+    }
 
-        ShowWindow(hwnd, SW_RESTORE);
-        SetForegroundWindow(hwnd);
-        SetFocus(hwnd);
-        AttachThreadInput(current_thread, foreground_thread, 0);
+    let revision = state.bump_revision();
+    let visible = app
+        .get_webview_window("main")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false);
+    if visible {
+        let _ = app.emit(
+            "clip://changed",
+            serde_json::json!({ "revision": revision }),
+        );
     }
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let dev = dev_mode();
+    let app = tauri::Builder::default()
+        .register_uri_scheme_protocol("clipstack", protocol::handle)
         .invoke_handler(tauri::generate_handler![
-            apply_theme,
-            appearance,
-            show_panel,
-            hide_panel
+            commands::appearance,
+            commands::is_panel_visible,
+            commands::apply_theme,
+            commands::get_settings,
+            commands::get_hotkey_labels,
+            commands::get_snapshot,
+            commands::get_item_preview,
+            commands::get_item_text,
+            commands::paste_item,
+            commands::pin_item,
+            commands::delete_item,
+            commands::update_item_text,
+            commands::set_pinned_expanded,
+            commands::clear_history,
+            commands::set_paused,
+            commands::hide_panel,
+            commands::show_panel,
         ])
-        .setup(|app| {
-            let paths = clipstack_core::paths::AppPaths::discover();
-            eprintln!("P0 data root: {}", paths.root().display());
-
-            let window = app
-                .get_webview_window("main")
-                .expect("main window is declared in tauri.conf.json");
-            if let Ok(hwnd) = raw_hwnd(&window) {
-                backdrop::apply_rounded_corners(hwnd);
-                let mica = backdrop::try_apply_mica(hwnd, false);
-                MICA_AVAILABLE.store(mica, Ordering::Relaxed);
-                eprintln!("P0 backdrop: mica={mica}");
-            }
-
-            hotkey_probe::start(app.handle().clone());
-
-            // The P0 prototype opens the panel once at startup; production keeps it hidden
-            // until the hotkey, tray or a second launch asks for it.
-            show_and_focus(app.handle());
-
-            if std::env::var("CLIPSTACK_P0_MEMORY_LOW").as_deref() == Ok("1") {
-                webview_power::set_memory_target(app.handle(), true);
-            }
-
-            // P0 automation: `CLIPSTACK_P0_AUTOHIDE_MS=3000` hides the panel after a short
-            // delay so the hidden-state memory can be measured without UI automation.
-            // `CLIPSTACK_P0_OPTIMIZE_HIDDEN=1` additionally asks WebView2 to lower its memory
-            // target and suspend while hidden; the hotkey path resumes it again.
-            if let Some(delay) = std::env::var("CLIPSTACK_P0_AUTOHIDE_MS")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok())
-            {
-                let optimize = std::env::var("CLIPSTACK_P0_OPTIMIZE_HIDDEN").as_deref() == Ok("1");
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(delay));
-                    let for_hide = handle.clone();
-                    let _ = handle.run_on_main_thread(move || {
-                        if let Some(window) = for_hide.get_webview_window("main") {
-                            let _ = window.hide();
-                            eprintln!("P0 auto-hide after {delay} ms");
-                        }
-                        if optimize {
-                            WEBVIEW_SUSPENDED.store(true, Ordering::Release);
-                            webview_power::hide_and_suspend(&for_hide);
-                        }
-                    });
-                });
-            }
+        .on_window_event(window::on_window_event)
+        .setup(move |app| {
+            setup(app, dev)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running ClipStack");
+        .build(tauri::generate_context!())
+        .expect("error while building ClipStack");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event
+            && let Some(state) = app_handle.try_state::<AppState>()
+        {
+            if let Ok(mut monitor) = state.monitor.lock()
+                && let Some(mut monitor) = monitor.take()
+            {
+                monitor.stop();
+            }
+            state.queue.clear();
+            logging::info("ClipStack exited");
+        }
+    });
 }

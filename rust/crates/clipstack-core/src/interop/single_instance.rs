@@ -14,7 +14,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateMutexW, OpenEventW, ReleaseMutex, SetEvent, WaitForSingleObject,
 };
 
 const MUTEX_NAME: &str = r"Local\ClipStack.SingleInstance";
@@ -37,6 +37,11 @@ pub struct SingleInstance {
     stop: Arc<AtomicBool>,
     listener: Option<JoinHandle<()>>,
 }
+
+// Kernel handles are process-wide and the listener only uses the handle value it captured;
+// moving the owner to Tauri's managed state is safe.
+unsafe impl Send for SingleInstance {}
+unsafe impl Sync for SingleInstance {}
 
 impl SingleInstance {
     /// Uses the production mutex and activation event names.
@@ -130,6 +135,7 @@ impl Drop for SingleInstance {
             let _ = listener.join();
         }
         unsafe {
+            ReleaseMutex(self.mutex);
             CloseHandle(self.activate_event);
             CloseHandle(self.mutex);
         }

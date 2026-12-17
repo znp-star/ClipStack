@@ -16,6 +16,10 @@ pub struct FocusRestore {
     description: String,
 }
 
+// The automation element is only created and used on the UI thread; carrying it inside the
+// app state's mutex needs a `Send` marker for Tauri's managed state bound.
+unsafe impl Send for FocusRestore {}
+
 impl FocusRestore {
     /// Snapshots the focused control, but only when it belongs to the target's process: when the
     /// panel is opened from the tray, the focus is still on one of our own windows.
