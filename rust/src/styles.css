@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+/* Palette ported from src/ClipStack.App/Themes/{Light,Dark}.xaml. The accent variables are
+   overwritten at runtime from DWM, matching ThemeManager.ApplyAccent (40% lighten in dark). */
+:root {
+  font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  font-size: 14px;
+  color-scheme: light;
+  --surface: #f7f7f9;
+  --panel-surface: #d9ffffff;
+  --row-card: #ffffff;
+  --segment-track: #14000000;
+  --segment-selected: #ffffff;
+  --segment-selected-edge: #33000000;
+  --edge: #33808080;
+  --divider: #26808080;
+  --text-primary: #1b1b1f;
+  --text-secondary: #6e6e76;
+  --text-tertiary: #707078;
+  --warning: #b45309;
+  --accent: #0067c0;
+  --selection: #e6effa;
+  --selection-edge: #400067c0;
+  --hover: #0d000000;
+  --badge-bg: #1a000000;
+  --badge-fg: #5b6472;
+  --pinned-row: #0f0067c0;
+  --scroll-thumb: #40000000;
+  --scroll-thumb-hover: #66000000;
+  --scroll-thumb-drag: #8c000000;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #1f1f23;
+  --panel-surface: #cc1c1c20;
+  --row-card: #27272c;
+  --segment-track: #12ffffff;
+  --segment-selected: #3c3c42;
+  --segment-selected-edge: #66ffffff;
+  --edge: #33ffffff;
+  --divider: #1fffffff;
+  --text-primary: #f2f2f5;
+  --text-secondary: #a9a9b3;
+  --text-tertiary: #90909b;
+  --warning: #fbbf24;
+  --accent: #4cc2ff;
+  --selection: #334cc2ff;
+  --selection-edge: #664cc2ff;
+  --hover: #1fffffff;
+  --badge-bg: #26ffffff;
+  --badge-fg: #b9b9c4;
+  --pinned-row: #1a4cc2ff;
+  --scroll-thumb: #55ffffff;
+  --scroll-thumb-hover: #80ffffff;
+  --scroll-thumb-drag: #a6ffffff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+/* Thin scrollbars matching the WPF implicit ScrollBar style. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-drag);
+  background-clip: content-box;
+}
