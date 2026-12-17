@@ -669,11 +669,18 @@ export function Panel({
       requestAnimationFrame(() => inputRef.current?.focus());
     });
     const offHidden = listen("panel://hidden", () => {
+      // Drop the rendered list and decoded thumbnails while hidden; reopening reloads from
+      // the store in a few milliseconds and the memory stays with the tray process only.
       resetTipState();
+      applySnapshot(null);
+      activeIndexRef.current = 0;
+      setActiveIndexState(0);
+      tipNeedsRef.current.clear();
       setEditState(null);
       setConfirmOpen(false);
       setSettingsOpen(false);
       setMoreHintsOpen(false);
+      setStatus(null);
     });
     const offOpenSettings = listen("settings://open", () => {
       hideTipRef.current();
@@ -691,7 +698,7 @@ export function Panel({
       void offHidden.then((unlisten) => unlisten());
       void offOpenSettings.then((unlisten) => unlisten());
     };
-  }, [loadSnapshot, resetPointerAnchor, resetTipState, setFilter, setQuery]);
+  }, [applySnapshot, loadSnapshot, resetPointerAnchor, resetTipState, setFilter, setQuery]);
 
   const updateBlocking =
     updateStatus !== null &&

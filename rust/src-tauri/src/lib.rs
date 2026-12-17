@@ -12,7 +12,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use clipstack_core::clipboard::ClipboardMonitor;
-use clipstack_core::interop::window_info::make_non_activating_overlay;
 use clipstack_core::interop::{GlobalHotkey, SingleInstance, SingleInstanceOutcome, autostart};
 use clipstack_core::logging;
 use clipstack_core::models::ClipPayload;
@@ -108,23 +107,6 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         .always_on_top(true)
         .disable_drag_drop_handler()
         .build()?;
-
-    let preview = WebviewWindowBuilder::new(app, "preview", WebviewUrl::App("index.html".into()))
-        .title("ClipStack Preview")
-        .inner_size(360.0, 200.0)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .visible(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .focused(false)
-        .disable_drag_drop_handler()
-        .build()?;
-    if let Ok(hwnd) = window::raw_hwnd(&preview) {
-        make_non_activating_overlay(hwnd);
-    }
 
     let state = app.state::<AppState>();
     let theme_preference = state

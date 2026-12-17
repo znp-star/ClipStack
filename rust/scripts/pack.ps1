@@ -62,6 +62,12 @@ if (-not $ReleaseNotes) {
     }
 
     [System.IO.File]::WriteAllText($notesFile, $body, (New-Object System.Text.UTF8Encoding($false)))
+} else {
+    $body = $ReleaseNotes.Trim()
+    if ([string]::IsNullOrWhiteSpace($body)) {
+        throw 'ReleaseNotes must not be empty.'
+    }
+    [System.IO.File]::WriteAllText($notesFile, $body, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and -not $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {

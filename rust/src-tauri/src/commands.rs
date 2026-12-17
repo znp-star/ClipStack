@@ -232,6 +232,10 @@ pub fn save_settings(
         logging::warn(format!("Theme could not be applied: {error}"));
     }
 
+    if !patch.show_preview_tip {
+        window::discard_preview(&app);
+    }
+
     let dto = settings_dto(&state);
     let _ = app.emit_to("main", "settings://changed", dto.clone());
     crate::tray::sync_menu(&app);
@@ -704,8 +708,12 @@ pub fn get_active_preview(state: State<'_, AppState>) -> Option<PreviewHintDto> 
 }
 
 /// Asks the hover preview window to load an item and place itself beside the panel.
+///
+/// Async on purpose: creating the preview window the first time dispatches to the main
+/// thread and waits for it, which must not run inside a synchronous command already on
+/// the event loop.
 #[tauri::command]
-pub fn show_preview_tip(
+pub async fn show_preview_tip(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
@@ -732,6 +740,13 @@ pub fn show_preview_tip(
         *slot = Some(preview.clone());
     }
 
+    {
+        let _creating = state
+            .preview_init
+            .lock()
+            .map_err(|_| "预览窗口初始化失败".to_string())?;
+        window::ensure_preview_window(&app)?;
+    }
     window::show_preview_window(&app, &preview)?;
 
     // The preview webview may still be booting when the first tip arrives; emit as usual and

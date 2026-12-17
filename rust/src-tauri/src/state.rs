@@ -52,6 +52,8 @@ pub struct AppState {
     pub mica: AtomicBool,
     pub target: Mutex<PasteTarget>,
     pub preview: Mutex<Option<PreviewState>>,
+    /// Serialises lazy preview-window creation across overlapping hover commands.
+    pub preview_init: Mutex<()>,
     pub update_version: Mutex<Option<String>>,
     pub update_status: Mutex<UpdateStatusDto>,
     pub update_busy: AtomicBool,
@@ -85,6 +87,7 @@ impl AppState {
             mica: AtomicBool::new(false),
             target: Mutex::new(PasteTarget::default()),
             preview: Mutex::new(None),
+            preview_init: Mutex::new(()),
             update_version: Mutex::new(None),
             update_status: Mutex::new(UpdateStatusDto::idle()),
             update_busy: AtomicBool::new(false),

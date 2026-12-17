@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use clipstack_core::interop::monitors;
 use clipstack_core::interop::{FocusRestore, NO_WINDOW, WindowHandle, dwm, window_info};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewWindow, Window,
-    WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 
 use crate::dto::Appearance;
@@ -107,6 +107,43 @@ pub fn save_target(state: &AppState, target: WindowHandle) {
     }
 }
 
+/// The preview window is created lazily on the first hover tip and destroyed whenever the
+/// panel hides, so a closed panel only keeps the main WebView2 process group alive.
+pub fn ensure_preview_window(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window(PREVIEW_WINDOW).is_some() {
+        return Ok(());
+    }
+
+    let preview =
+        WebviewWindowBuilder::new(app, PREVIEW_WINDOW, WebviewUrl::App("index.html".into()))
+            .title("ClipStack Preview")
+            .inner_size(360.0, 200.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .visible(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .focused(false)
+            .disable_drag_drop_handler()
+            .build()
+            .map_err(|error| format!("preview window could not be created: {error}"))?;
+
+    if let Ok(hwnd) = raw_hwnd(&preview) {
+        window_info::make_non_activating_overlay(hwnd);
+    }
+    Ok(())
+}
+
+pub fn discard_preview(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        clear_preview(app, &state);
+    } else {
+        destroy_preview_window(app);
+    }
+}
+
 pub fn show_panel(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -142,7 +179,14 @@ pub fn hide_preview_window(app: &AppHandle) {
     }
 }
 
-fn clear_preview(app: &AppHandle, state: &AppState) {
+fn destroy_preview_window(app: &AppHandle) {
+    if let Some(preview) = app.get_webview_window(PREVIEW_WINDOW) {
+        let _ = preview.destroy();
+    }
+}
+
+/// Hides the overlay while keeping the preview WebView warm for the next hover on this panel.
+fn hide_preview_overlay(app: &AppHandle, state: &AppState) {
     if let Ok(mut slot) = state.preview.lock() {
         *slot = None;
     }
@@ -150,7 +194,15 @@ fn clear_preview(app: &AppHandle, state: &AppState) {
     let _ = app.emit_to(PREVIEW_WINDOW, "preview://hide", ());
 }
 
-/// Hides the panel and the hover preview together; used by every path that dismisses the panel.
+/// Drops state, hides and destroys the preview window, releasing its WebView2 processes.
+fn clear_preview(app: &AppHandle, state: &AppState) {
+    if let Ok(mut slot) = state.preview.lock() {
+        *slot = None;
+    }
+    let _ = app.emit_to(PREVIEW_WINDOW, "preview://hide", ());
+    destroy_preview_window(app);
+}
+
 pub fn hide_panel_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -183,7 +235,7 @@ pub fn hide_panel(app: &AppHandle, return_focus: bool) {
 
 pub fn hide_preview_tip(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
-        clear_preview(app, &state);
+        hide_preview_overlay(app, &state);
     } else {
         hide_preview_window(app);
     }
