@@ -319,6 +319,7 @@ name = "clipstack-core"
 version = "1.0.0"
 dependencies = [
  "hex",
+ "png",
  "regex",
  "rusqlite",
  "serde",
@@ -326,6 +327,8 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "time",
+ "windows",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
