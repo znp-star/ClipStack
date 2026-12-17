@@ -35,8 +35,8 @@ pnpm tauri dev
 
 - 前端：`pnpm typecheck`、`pnpm test`（Vitest + Testing Library）、`pnpm build`。
 - Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。
-- 真实剪贴板往返测试默认忽略（会改写共享剪贴板，请在干净桌面 / CI 运行）：
-  `cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored`。
+- 真实剪贴板往返测试默认忽略（会改写共享剪贴板，请在干净桌面 / CI 运行；测试共享同一个系统剪贴板，需加 `--test-threads=1` 串行）：
+  `cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored --test-threads=1`。
 - 开发模式 `CLIPSTACK_DEV=1` 会跳过开机自启和单实例检查；`CLIPSTACK_DATA_DIR` 可指定临时数据目录，避免影响日常数据。
 
 ## 打包与发布

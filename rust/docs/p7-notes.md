@@ -23,4 +23,5 @@
 - 在 GitHub 仓库配置 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（本机 `%USERPROFILE%\.tauri\clipstack-updater.key` 内容，当前空密码）与可选的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。未配置时签名打包会失败，这是预期保护。
 - 打 `v1.0.0` 标签会触发 `.github/workflows/rust-release.yml`；工作流依赖 `gh` 从 `v0.4.1` 下载旧 feed（需 GitHub 上存在该旧 Release 资产）。发布前可先手动 `workflow_dispatch` 验证下载步骤，或直接推正式标签。
 - 锁屏环境和共享剪贴板限制下，本机仍未做真实剪贴板回归、托盘原生菜单点击、真实自动更新下载/安装/重启闭环；这些在 CI/解锁桌面/带签名的预发布或正式版验证。
+- 首次 `v1.0.0` 标签触发的 CI/Release 失败于真实剪贴板往返测试并发抢占 `OpenClipboard`；本地串行重跑 7 项全部通过。工作流已改为 `--test-threads=1` 后重新推送标签验证。
 - 旧 WPF 0.4.x 不会自动升级到 Rust 1.0.0：需要在 README/Release 说明中提示手动安装；是否要做跨运行时升级引导不在本轮代码范围。

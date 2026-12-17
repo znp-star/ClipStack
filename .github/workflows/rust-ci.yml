@@ -57,5 +57,7 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace
 
+      # These tests share the real Windows clipboard; running them in parallel races on
+      # OpenClipboard/try_write, so keep the suite serial.
       - name: Clipboard round-trip tests (real Windows clipboard)
-        run: cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored
+        run: cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored --test-threads=1

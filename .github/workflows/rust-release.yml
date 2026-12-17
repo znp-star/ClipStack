@@ -63,7 +63,8 @@ jobs:
           pnpm typecheck
           pnpm test
           cargo test --workspace
-          cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored
+          # Shared real clipboard: run serially so tests do not race on OpenClipboard.
+          cargo test -p clipstack-core --test clipboard_roundtrip -- --ignored --test-threads=1
 
       - name: Pack signed NSIS, portable zip and latest.json
         shell: pwsh
