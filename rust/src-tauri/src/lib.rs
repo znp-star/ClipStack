@@ -2,6 +2,7 @@ mod commands;
 mod dto;
 mod preview;
 mod protocol;
+mod retention;
 mod state;
 mod tray;
 mod updater;
@@ -72,18 +73,10 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         logging::warn(format!("Autostart could not be applied: {error}"));
     }
 
-    let retention_days = settings.current().retention_days.clamp(1, 30);
     let sensitive_ttl_minutes = settings.current().sensitive_ttl_minutes.clamp(1, 60);
 
-    // 3. Storage, sensitive queue and startup cleanup.
+    // 3. Storage and sensitive queue, then the startup retention sweep.
     let store = ItemStore::open(paths.database(), Some(&paths.images()))?;
-    let cutoff = now_ms() - i64::from(retention_days) * 24 * 60 * 60 * 1000;
-    if let Ok(removed) = store.delete_older_than(cutoff)
-        && removed > 0
-    {
-        logging::info(format!("Purged {removed} expired items"));
-    }
-
     let queue = SensitiveQueue::with_limits(
         50,
         100 * 1024 * 1024,
@@ -92,6 +85,13 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
     // Manage state before any webview exists: webviews start loading immediately on creation
     // and their first IPC commands must already see AppState.
     app.manage(AppState::new(paths, settings, store, queue, dev));
+    {
+        let state = app.state::<AppState>();
+        let (removed, _) = retention::sweep_state(&state, now_ms());
+        if removed > 0 {
+            logging::info(format!("Purged {removed} expired items"));
+        }
+    }
 
     // 4. Create both windows at runtime, after the state is managed.
     let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -196,7 +196,10 @@ fn setup(app: &mut tauri::App, dev: bool) -> Result<(), Box<dyn std::error::Erro
         }
     }
 
-    // 8. First show unless --silent (autostart). Showing from inside `setup` runs before the
+    // 8. Hourly retention sweep; startup already swept above.
+    retention::start_hourly(app.handle().clone());
+
+    // 9. First show unless --silent (autostart). Showing from inside `setup` runs before the
     // event loop is pumping; defer briefly so activation and focus behave like a hotkey show.
     let silent = std::env::args().any(|arg| arg.eq_ignore_ascii_case("--silent"));
     if !silent {
@@ -366,6 +369,10 @@ pub fn run() {
                 && let Some(mut monitor) = monitor.take()
             {
                 monitor.stop();
+            }
+            let (removed, _) = retention::sweep_state(&state, now_ms());
+            if removed > 0 {
+                logging::info(format!("Purged {removed} expired items"));
             }
             state.queue.clear();
             logging::info("ClipStack exited");

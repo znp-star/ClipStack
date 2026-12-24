@@ -20,6 +20,7 @@ use crate::dto::{
     SettingsPatchDto, SnapshotDto,
 };
 use crate::preview;
+use crate::retention;
 use crate::state::{AppState, MAX_ROWS, PROTOCOL_BASE, PreviewState, now_ms};
 use crate::window;
 
@@ -202,18 +203,12 @@ pub fn save_settings(
         .queue
         .set_ttl(Duration::from_secs(patch.sensitive_ttl_minutes as u64 * 60));
 
-    // A shorter retention window may make existing rows expire right away.
-    let cutoff = now_ms() - i64::from(patch.retention_days) * 24 * 60 * 60 * 1000;
-    let removed = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "存储暂时不可用".to_string())?;
-        store
-            .delete_older_than(cutoff)
-            .map_err(|error| error.to_string())?
-    };
-    let dropped = state.queue.purge(now_ms());
+    // A shorter retention window may make existing rows expire right away. Sweep errors are
+    // logged and retried by the hourly timer, so they never fail the save itself.
+    let (removed, dropped) = retention::sweep_state(&state, now_ms());
+    if removed > 0 {
+        logging::info(format!("Purged {removed} expired items"));
+    }
     if removed > 0 || dropped > 0 {
         let revision = state.bump_revision();
         let _ = app.emit(
